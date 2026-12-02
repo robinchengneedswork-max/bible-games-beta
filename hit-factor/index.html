@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hit Factor</title>
+<link rel="stylesheet" href="style.css">
+<meta name="hit-factor-build" content="2026-12-02 17:05">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="top">
+    <div id="timer">0.00</div>
+    <div id="pen"></div>
+  </div>
+  <div id="question"></div>
+  <div id="brief"></div>
+  <div id="cross"><i class="t u"></i><i class="t d"></i><i class="t l"></i><i class="t r"></i></div>
+  <div id="bt"><b>BULLET TIME</b><i></i></div>
+  <div id="hitmark"><i></i><i></i><i></i><i></i></div>
+  <div id="popup"></div>
+  <div id="count"></div>
+  <div id="hint"></div>
+  <div id="drill" class="hidden">
+    <div class="drill-head"><span id="drill-kind"></span> <span id="drill-title"></span></div>
+    <div id="drill-step"></div>
+    <div id="drill-cards"></div>
+  </div>
+  <div id="ammo"></div>
+  <div id="speed"></div>
+  <div id="bays"></div>
+</div>
+
+<section id="menu" class="overlay">
+  <div class="card">
+    <h1>Hit Factor</h1>
+    <p class="tag">Run the course. Pick up the pistol. Shoot the right answer.</p>
+    <div class="pick"><label>Stage</label><button data-kind="-1">◀</button><div id="kind-name"></div><button data-kind="1">▶</button></div>
+    <div class="pick seed"><label>Course</label><div id="seed-name"></div><button id="reroll">New course</button></div>
+    <div class="pick rule"><label>Mode</label><button data-toggle="mode">◀</button><div id="mode-name"></div><button data-toggle="mode">▶</button></div>
+    <div class="pick rule"><label>Targets</label><button data-pick="scope" data-dir="-1">◀</button><div id="scope-name"></div><button data-pick="scope" data-dir="1">▶</button></div>
+    <div class="pick rule"><label>Chapter Qs</label><button data-toggle="chapters">◀</button><div id="chapters-name"></div><button data-toggle="chapters">▶</button></div>
+    <div class="pick rule"><label>Order Qs</label><button data-toggle="order">◀</button><div id="order-name"></div><button data-toggle="order">▶</button></div>
+    <div class="pick rule"><label>Reloads</label><button data-pick="reloads" data-dir="-1">◀</button><div id="reload-name"></div><button data-pick="reloads" data-dir="1">▶</button></div>
+    <div class="pick motion"><label>Camera motion</label><input type="range" class="camk" id="camk-menu" min="0" max="2" step="0.1"><div class="camk-val"></div></div>
+    <button id="go" class="go">Start</button>
+    <div class="keys">
+      <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk, <kbd>Shift</kbd> toggles sprint (off when you let go of <kbd>W</kbd>) · <kbd>Space</kbd> jump · <kbd>Ctrl</kbd> / <kbd>C</kbd> crouch, slide at a sprint · hold <kbd>W</kbd> into a ledge to mantle · jump at a wall and hold <kbd>W</kbd> to wall-run, <kbd>Space</kbd> to kick off</p>
+      <p><kbd>Tab</kbd> hide / show the brief (the next bay's questions, answers where the plates stand) · <kbd>E</kbd> pick up the pistol · <kbd>Q</kbd> / <kbd>E</kbd> lean round cover, <kbd>C</kbd> crouch for a low port (hits only count with your feet in the box) · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> each step of the make-ready / reload = the next item of your list, in order · <kbd>R</kbd> reload (any time; empty = bullet time)</p>
+      <p>Mouse to aim, click to fire, right-click (or hold <kbd>F</kbd>) for the sights. Shoot the plate with the right answer: it takes three hits. A wrong plate is a no-shoot: +5 s. <kbd>Esc</kbd> pause · <kbd>Backspace</kbd> restart.</p>
+      <p class="esv">Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.</p>
+    </div>
+  </div>
+</section>
+
+<section id="pause" class="overlay hidden">
+  <div class="card small">
+    <h2>Paused</h2>
+    <button id="resume" class="go">Resume</button>
+    <div class="pick motion"><label>Camera motion</label><input type="range" class="camk" id="camk-pause" min="0" max="2" step="0.1"><div class="camk-val"></div></div>
+    <button id="restart">Restart stage</button>
+    <button id="quit">Menu</button>
+  </div>
+</section>
+
+<section id="results" class="overlay hidden">
+  <div class="card wide">
+    <h2 id="res-total"></h2>
+    <p id="res-split"></p>
+    <div class="res-buttons"><button id="again" class="go">Run it again</button><button id="next">New course</button><button id="tomenu">Menu</button></div>
+    <p class="flag-help">Flag anything that was a good question, a weak one, or wrong. It goes into the corpus's review list.<button id="flag-export" class="hidden">Download my flags</button></p>
+    <div id="res-log"></div>
+  </div>
+</section>
+
+<script src="vendor/three.min.js"></script>
+<script src="src/config.js"></script>
+<script src="src/bay.js"></script>
+<script src="src/world.js"></script>
+<script src="src/city.js"></script>
+<script src="src/physics.js"></script>
+<script src="src/gun.js"></script>
+<script src="src/stage.js"></script>
+<script src="src/bot.js"></script>
+<script src="src/runs.js"></script>
+<script src="src/camfeel.js"></script>
+<script src="src/audio.js"></script>
+<script src="src/render.js"></script>
+<script src="src/static-api.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>

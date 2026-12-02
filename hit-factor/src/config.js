@@ -1,0 +1,91 @@
+// config.js — every tunable. Metres, seconds, radians.
+
+const CFG = {
+  TICK: 1 / 120,          // fixed physics step
+
+  // movement
+  GRAVITY: 22,
+  JUMP_V: 7.6,            // ~1.3 m jump
+  // Aiming at Titanfall 2 (see CLAUDE.md "Physics"): Quake/Source-style acceleration (accel 10 = top
+  // speed in ~0.1 s), Counter-Strike-strength air strafing, a slide boost that doesn't stack, wall-runs.
+  RUN: 9.0,               // sprint (Shift held; user 2026-12-01)
+  WALK: 4.4,              // without Shift: under SLIDE_MIN, so crouching at a walk never slides
+  CROUCH_RUN: 3.6,
+  ACCEL: 10,              // Quake units: speed gained per second = ACCEL x wish speed
+  FRICTION: 6,            // Quake III 6, CS:S 4, CS:GO 5.2
+  STOP_FRICTION: 16,      // on the ground with no keys held: plant your feet
+  STOP_SPEED: 2,
+  AIR_ACCEL: 12,          // CS 12. Strafing in the air turns you and can gain a little speed...
+  AIR_CAP: 0.76,          // ...because only this much can be added along the wish direction (Source's 30 u/s)
+  AIR_CONTROL: 2.2,       // rad/s the velocity bends toward your view while holding W alone
+  SLIDE_MIN: 5,           // speed needed to start a slide (also on landing: the slide-hop)
+  SLIDE_BOOST: 2.6,       // once per cooldown, and only up to SLIDE_BOOST_CAP: chaining holds speed, doesn't stack it
+  SLIDE_BOOST_CAP: 11.5,
+  SLIDE_FRICTION: 0.9,
+  SLIDE_END: 2.6,
+  SLIDE_COOLDOWN: 1.0,
+  WALLRUN_MIN: 5.5,       // speed along the wall needed to start
+  WALLRUN_SPEED: 10.5,    // pulled up toward this along the wall
+  WALL_ACCEL: 6,
+  WALLRUN_TIME: 1.6,
+  WALL_CATCH: 1,          // catching the wall slows a fall to at most this (m/s); a rise you bring in is kept...
+  WALL_GRAVITY: 3,        // ...but full gravity eats it (the wall never lifts you), then this slow sag
+  WALLJUMP_OUT: 6,        // jump off the wall: this much away from it, plus a full jump up
+  COYOTE: 0.1,
+  JUMP_BUFFER: 0.12,
+
+  // body
+  HALF: 0.32,             // half width of the player's box
+  STAND_H: 1.8,
+  LOW_H: 0.95,
+  EYE_DROP: 0.14,         // eyes below the top of the head
+  STEP: 0.45,             // walk up anything this high
+  MANTLE_MIN: 0.2,
+  MANTLE_MAX: 1.85,       // ledge height above the feet that can be climbed
+  VAULT_MAX: 1.15,        // ...and that's vaulted at a run without jumping
+  MANTLE_TIME: 0.3,
+  FALL_Y: -8,             // this far below the last platform stood on, you are back on it
+
+  // bullet time (user 2026-12-01): when a drill starts (make ready, reload) the world - and the clock -
+  // runs at BT_SCALE for up to BT_TIME real seconds, so reading the list isn't timed at full rate. The
+  // first drill key ends it.
+  BT_TIME: 5,
+  BT_SCALE: 0.25,
+
+  // body, at the shooting box
+  LEAN: 0.45,             // Q / E: the eye moves this far sideways (bay.js checks sight lines with it)
+  LEAN_ROLL: 0.1,
+
+  // view
+  FOV: 85,
+  STEP_LEN: 2.2,          // metres per footstep at a run (head bob + footstep sounds; camfeel.js)
+  ADS_FOV: 52,
+  SENS: 0.0021,
+
+  // the gun. Feel modelled on Destiny's (see CLAUDE.md "Gunplay"): a punchy kick that mostly comes
+  // back, hip fire that blooms, aim-down-sights that's dead on, hit markers, a little bullet magnetism.
+  MAG: 15,               // a real pistol magazine (user 2026-12-02: "larger more normally sized mags")
+  HITS_RIGHT: 3,          // ...balanced by the right plate of a pick question taking this many hits (order plates: one each)
+  SPREAD_HIP: 0.014,      // radians of random spread from the hip, standing (ADS removes it)
+  BLOOM: 0.007,           // each shot adds this much spread...
+  BLOOM_DECAY: 5,         // ...which fades at this rate (1/s)
+  SPREAD_AIR: 0.03,       // radians, when shooting mid-air
+  SPREAD_RUN: 0.008,
+  MAGNET: 0.011,          // a near-miss within this angle (rad) bends onto the plate you were nearest
+  RECOIL_KICK: 1.15,      // rad/s of upward kick per shot (a spring brings most of it back)...
+  RECOIL_KEEP: 0.18,      // ...and this fraction stays (you pull it down a touch between shots)
+  RECOIL_SIDE: 0.25,      // rad/s random sideways kick (mostly vertical, like a high recoil-direction gun)
+  ADS_MOVE: 0.55,         // ground speed while aiming down the sights
+  FUMBLE_TIME: 0.8,       // a slip in a drill: the mag hits the floor
+  STEP_TIME: 0.22,        // one manipulation's animation
+  PICKUP_RANGE: 2.4,
+
+  // scoring
+  PENALTY_WRONG: 5,       // a wrong-answer plate is a no-shoot
+  BAYS: 3,
+  PER_BAY: 3,
+};
+
+// The manipulations. Each needs the next item of the drill list.
+const READY_STEPS = ["Insert the magazine", "Seat it", "Rack the slide"];
+const RELOAD_STEPS = ["Drop the empty", "Insert a fresh magazine", "Release the slide"];

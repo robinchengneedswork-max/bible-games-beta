@@ -16,6 +16,15 @@ are antagonistic. There is no "run" button, only four muscles fighting.
 
 Beat the Cushite to the gate of Mahanaim. Every fall sends you back to the start.
 
+### Hit Factor (`hit-factor/`)
+
+A low-poly movement shooter run as a practical-shooting stage over a whole-Bible question bank:
+parkour a seeded rooftop course, make the pistol ready by putting a drill list in order, shoot
+the plate with the right answer. Daily and weekly courses, personal bests and a ghost.
+
+**Generated - don't edit here.** The source is `AI SLOP/hit-factor`; `node tools/build-static.js`
+there rewrites this folder (game code + `data/bank.json`, a snapshot of the Bible Corpus).
+
 ## Development
 
 Each game is plain script tags sharing global scope — **load order in `index.html` is

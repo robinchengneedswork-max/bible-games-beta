@@ -1,0 +1,743 @@
+// render.js — three.js. A white low-poly world with grey edges, red steel, a black pistol. Reads the
+// course, the stage and the player; owns no rules.
+
+const R = { ready: false };
+const COL = { bg: 0xe9e9e9, white: 0xf6f6f6, grey: 0xd9d9d9, edge: 0xb4b4b4, dark: 0x1b1b1b, red: 0xd9221a, deadPlate: 0x3a3a3a };
+
+function initRenderer(canvas) {
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+  // Pixel ratio 1, not the screen's 2: at 1920x945 that's a 3840x1890 render, which ran at 21 fps
+  // (2026-12-01). autoRes in main.js lowers R.scale further if the frame rate drops.
+  R.scale = 1;
+  r.setPixelRatio(Math.min(devicePixelRatio, 1));
+  r.shadowMap.enabled = true;
+  r.shadowMap.type = THREE.PCFShadowMap;
+  r.autoClear = false;
+  R.renderer = r;
+  R.camera = new THREE.PerspectiveCamera(CFG.FOV, 1, 0.05, 500);
+  R.camera.rotation.order = "YXZ";
+  R.vmCamera = new THREE.PerspectiveCamera(58, 1, 0.01, 10);
+  R.vmScene = new THREE.Scene();
+  R.vmScene.add(new THREE.HemisphereLight(0xffffff, 0x888888, 0.9));
+  const key = new THREE.DirectionalLight(0xffffff, 0.7);
+  key.position.set(1, 2, 1.5);
+  R.vmScene.add(key);
+  R.vm = makePistol(true);
+  R.vm.root.scale.setScalar(0.85);
+  R.vmScene.add(R.vm.root);
+  R.flash = new THREE.Group();
+  const fm = new THREE.MeshBasicMaterial({ color: 0xfff1b0, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide });
+  const f1 = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 0.09), fm);
+  const f2 = new THREE.Mesh(new THREE.PlaneGeometry(0.035, 0.12), fm); f2.rotation.y = Math.PI / 2; f2.position.z = -0.04;
+  const f3 = f2.clone(); f3.rotation.set(Math.PI / 2, Math.PI / 2, 0);
+  R.flash.add(f1, f2, f3);
+  R.flash.visible = false;
+  R.vm.gun.add(R.flash);
+  R.flash.position.set(0, 0.034, -0.14);
+  resize();
+  addEventListener("resize", resize);
+  R.ready = true;
+}
+
+function setRenderScale(k) {
+  R.scale = Math.max(0.5, Math.min(1, Math.round(k * 10) / 10));
+  R.renderer.setPixelRatio(Math.min(devicePixelRatio, 1) * R.scale);
+  resize();
+}
+function resize() {
+  if (!R.renderer) return;
+  const w = innerWidth, h = innerHeight;
+  R.renderer.setSize(w, h, false);
+  R.camera.aspect = R.vmCamera.aspect = w / h;
+  R.camera.updateProjectionMatrix();
+  R.vmCamera.updateProjectionMatrix();
+}
+
+// ------------------------------------------------------------------------------- the pistol
+// -z is the muzzle, +y up. Black slide over a dark frame, an angled grip, a magazine that moves.
+function makePistol(withHands) {
+  const mats = {};
+  const mat = c => mats[c] || (mats[c] = new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+  const m = (w, h, d, c, x = 0, y = 0, z = 0, parent) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c)); o.position.set(x, y, z); if (parent) parent.add(o); return o; };
+  const BLK = 0x141414, FRM = 0x1e1e1e, LIT = 0x2e2e2e, RED = 0xd9221a;
+  const root = new THREE.Group(), gun = new THREE.Group();
+  root.add(gun);
+  // Slide: body, chamfered top, serrations front and rear, the ejection port with the barrel hood in it.
+  const slide = m(0.028, 0.03, 0.195, BLK, 0, 0.03, -0.03);
+  m(0.021, 0.006, 0.195, BLK, 0, 0.018, 0, slide);
+  for (let i = 0; i < 6; i++) m(0.0295, 0.02, 0.0028, LIT, 0, -0.002, 0.058 + i * 0.0065, slide);
+  for (let i = 0; i < 4; i++) m(0.0295, 0.018, 0.0028, LIT, 0, -0.002, -0.07 + i * 0.0065, slide);
+  m(0.013, 0.0035, 0.032, 0x050505, 0.004, 0.0205, -0.008, slide);
+  m(0.011, 0.002, 0.028, 0x7a7a7a, 0.004, 0.0195, -0.008, slide);
+  // Sights: a post with a red dot up front, a notched rear with a white bar under the notch.
+  m(0.006, 0.009, 0.008, 0x0a0a0a, 0, 0.025, -0.088, slide);
+  m(0.0042, 0.0042, 0.002, 0xff5a3a, 0, 0.0265, -0.0835, slide);   // on the face toward your eye
+  m(0.008, 0.009, 0.01, 0x0a0a0a, -0.0075, 0.025, 0.085, slide);
+  m(0.008, 0.009, 0.01, 0x0a0a0a, 0.0075, 0.025, 0.085, slide);
+  m(0.012, 0.004, 0.009, 0xeeeeee, 0, 0.022, 0.0855, slide);
+  const barrel = m(0.014, 0.014, 0.05, 0x5a5a5a, 0, 0.034, -0.11);
+  m(0.008, 0.008, 0.002, 0x050505, 0, 0, -0.0255, barrel);
+  // Frame: dust cover + rail, the trigger guard, the trigger, slide stop (red), mag release, beavertail.
+  const frame = m(0.026, 0.024, 0.17, FRM, 0, 0.004, -0.02);
+  for (let i = 0; i < 3; i++) m(0.027, 0.003, 0.006, 0x0c0c0c, 0, -0.012, -0.095 + i * 0.012, frame);
+  const guardF = m(0.007, 0.032, 0.007, FRM, 0, -0.024, -0.061);
+  const guardB = m(0.007, 0.007, 0.06, FRM, 0, -0.04, -0.034);
+  const trigger = new THREE.Group(); trigger.position.set(0, -0.008, -0.026);
+  m(0.005, 0.022, 0.006, 0x3a3a3a, 0, -0.011, 0, trigger);
+  const stop = m(0.0032, 0.005, 0.012, RED, -0.0145, 0.012, -0.03);
+  const rel = m(0.003, 0.006, 0.01, 0x3a3a3a, 0.0142, 0.002, 0.03);
+  const tail = m(0.024, 0.008, 0.018, FRM, 0, 0.004, 0.072);
+  const grip = new THREE.Group(); grip.position.set(0, -0.01, 0.045); grip.rotation.x = -0.28;
+  m(0.03, 0.11, 0.045, 0x1f1f1f, 0, -0.055, 0, grip);
+  for (let i = 0; i < 5; i++) m(0.031, 0.006, 0.04, 0x2a2a2a, 0, -0.03 - i * 0.016, -0.002, grip);
+  // Magazine (red base pad).
+  const mag = new THREE.Group();
+  m(0.024, 0.1, 0.034, 0x2c2c2c, 0, -0.05, 0, mag);
+  m(0.03, 0.012, 0.042, RED, 0, -0.112, 0, mag);
+  grip.add(mag);
+  gun.add(slide, barrel, frame, grip, trigger, guardF, guardB, stop, rel, tail);
+  const out = { root, gun, slide, mag, grip, trigger };
+  if (withHands) {
+    const GLV = 0x3b3d40, SLV = 0x24262a, KNK = 0x4a4d52;
+    // Shooting hand: palm wrapped round the grip, three fingers, the index along the frame (onto the
+    // trigger when the shot breaks), the thumb forward; the sleeve running back off screen.
+    const Rh = new THREE.Group(); grip.add(Rh);
+    m(0.012, 0.09, 0.06, GLV, 0.021, -0.058, 0.004, Rh);
+    m(0.05, 0.085, 0.022, GLV, 0.004, -0.06, 0.03, Rh);
+    for (let i = 0; i < 3; i++) m(0.044, 0.016, 0.014, KNK, -0.002, -0.05 - i * 0.02, -0.03, Rh);
+    const index = m(0.012, 0.012, 0.045, GLV, 0.02, -0.008, -0.055); gun.add(index);
+    m(0.012, 0.012, 0.05, GLV, 0.017, 0.0, -0.035, gun);
+    m(0.06, 0.065, 0.2, SLV, 0.02, -0.17, 0.1, Rh).rotation.x = 1.15;   // forearms drop steeply away, off the bottom of the screen
+    m(0.062, 0.03, 0.012, RED, 0.02, -0.1, 0.035, Rh).rotation.x = 1.15;
+    // Support hand: cupped under and round the left of the grip, thumb forward along the frame.
+    const S = new THREE.Group(); grip.add(S);
+    m(0.012, 0.085, 0.07, GLV, -0.024, -0.06, 0.0, S);
+    for (let i = 0; i < 4; i++) m(0.05, 0.014, 0.013, KNK, -0.004, -0.04 - i * 0.017, -0.033, S);
+    const sThumb = m(0.012, 0.012, 0.055, GLV, -0.02, 0.004, -0.055); gun.add(sThumb);
+    m(0.06, 0.065, 0.2, SLV, -0.06, -0.17, 0.09, S).rotation.set(1.15, -0.45, 0);
+    // The free left hand, for the drill (racks, mags).
+    const left = new THREE.Group();
+    m(0.07, 0.03, 0.09, GLV, 0, 0, 0, left);
+    for (let i = 0; i < 4; i++) m(0.014, 0.012, 0.04, KNK, -0.025 + i * 0.017, -0.008, -0.06, left);
+    m(0.06, 0.065, 0.2, SLV, -0.02, -0.09, 0.09, left).rotation.x = 1.15;
+    root.add(left);
+    Object.assign(out, { left, index, support: S, sThumb });
+  }
+  return out;
+}
+
+// Smoke: a grey puff from the muzzle on each shot that rises, spreads and fades (a lingering haze
+// after a fast string). Lives in the viewmodel scene, in its world space, so it drifts off the gun.
+const SMOKE = [];
+function puffSmoke(n = 1) {
+  if (!R.vmScene) return;
+  for (let k = 0; k < n; k++) {
+    const sm = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.05), new THREE.MeshBasicMaterial({ color: 0x8c8c8c, transparent: true, opacity: 0.35, depthWrite: false }));
+    const p = new THREE.Vector3(0, 0.034, -0.15 - Math.random() * 0.03);
+    R.vm.gun.localToWorld(p);
+    sm.position.copy(p);
+    R.vmScene.add(sm);
+    SMOKE.push({ m: sm, v: new THREE.Vector3((Math.random() - 0.5) * 0.08, 0.06 + Math.random() * 0.05, -0.05 - Math.random() * 0.1), life: 0.7, max: 0.7, spin: Math.random() * 3 });
+  }
+  while (SMOKE.length > 24) { const o = SMOKE.shift(); R.vmScene.remove(o.m); o.m.geometry.dispose(); o.m.material.dispose(); }
+}
+function tickSmoke(dt) {
+  for (let i = SMOKE.length - 1; i >= 0; i--) {
+    const o = SMOKE[i], k = 1 - o.life / o.max;
+    o.life -= dt;
+    o.m.position.addScaledVector(o.v, dt);
+    o.m.scale.setScalar(1 + k * 3);
+    o.m.material.opacity = 0.35 * (1 - k) * Math.min(1, k * 8 + 0.3);
+    o.spin += dt * 0.8;
+    o.m.quaternion.copy(R.vmCamera.quaternion);
+    o.m.rotateZ(o.spin);
+    if (o.life <= 0) { R.vmScene.remove(o.m); o.m.geometry.dispose(); o.m.material.dispose(); SMOKE.splice(i, 1); }
+  }
+}
+
+// The shot's light on the world, for a frame or two.
+function muzzleFlash() { if (R.muzzle) R.muzzle.intensity = 2.4; }
+// Brass: out of the ejection port, up and right, tumbling, gone in half a second (with a tink).
+const BRASS = [];
+function ejectBrass() {
+  if (!R.vmScene) return;
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.019, 6), new THREE.MeshLambertMaterial({ color: 0xc8a046 }));
+  const p = new THREE.Vector3(0.012, 0.045, -0.04);
+  R.vm.gun.localToWorld(p);
+  m.position.copy(p);
+  R.vmScene.add(m);
+  BRASS.push({ m, v: new THREE.Vector3(0.7 + Math.random() * 0.4, 0.9 + Math.random() * 0.4, 0.15), w: new THREE.Vector3(Math.random() * 30, Math.random() * 30, 20), life: 0.55 });
+  SFX.brass();
+}
+function tickBrass(dt) {
+  for (let i = BRASS.length - 1; i >= 0; i--) {
+    const b = BRASS[i];
+    b.life -= dt; b.v.y -= 5 * dt;
+    b.m.position.addScaledVector(b.v, dt);
+    b.m.rotation.x += b.w.x * dt; b.m.rotation.y += b.w.y * dt; b.m.rotation.z += b.w.z * dt;
+    if (b.life <= 0) { R.vmScene.remove(b.m); b.m.geometry.dispose(); BRASS.splice(i, 1); }
+  }
+}
+
+// Every static, untextured mesh hung straight off the scene (roof props, masts, the course) is merged:
+// one mesh per material (x casts-a-shadow) and one line set per edge material. Hundreds of draw calls
+// become a few dozen. Groups (plates, signs, the table pistol) and textured meshes are left alone.
+function mergeStatic(s) {
+  const meshes = new Map(), lines = new Map(), drop = [];
+  const take = (map, key, mat, cast, geo, m) => {
+    if (!map.has(key)) map.set(key, { mat, cast, pos: [], nor: [] });
+    const g = (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(m), e = map.get(key);
+    e.pos.push(...g.attributes.position.array);
+    if (g.attributes.normal) e.nor.push(...g.attributes.normal.array);
+  };
+  for (const o of s.children) {
+    if (!o.isMesh || Array.isArray(o.material) || o.material.map || o.material.transparent || o === R.muzzle) continue;
+    if (o.children.some(c => !c.isLineSegments)) continue;
+    o.updateMatrixWorld(true);
+    take(meshes, o.material.uuid + o.castShadow, o.material, o.castShadow, o.geometry, o.matrixWorld);
+    for (const c of o.children) take(lines, c.material.uuid, c.material, false, c.geometry, c.matrixWorld);
+    drop.push(o);
+  }
+  for (const o of drop) s.remove(o);
+  for (const e of meshes.values()) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(e.pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(e.nor, 3));
+    const m = new THREE.Mesh(g, e.mat); m.castShadow = e.cast; m.receiveShadow = true; s.add(m);
+  }
+  for (const e of lines.values()) {
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(e.pos, 3));
+    s.add(new THREE.LineSegments(g, e.mat));
+  }
+}
+
+// --------------------------------------------------------------------------------- the world
+function buildScene(course) {
+  const s = new THREE.Scene();
+  s.background = new THREE.Color(COL.bg);
+  s.fog = new THREE.Fog(COL.bg, 40, 260);
+  s.add(new THREE.HemisphereLight(0xffffff, 0xbdbdbd, 0.85));
+  const sun = new THREE.DirectionalLight(0xffffff, 0.55);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 140 });
+  s.add(sun, sun.target);
+  R.sun = sun;
+
+  const edgeMat = new THREE.LineBasicMaterial({ color: COL.edge });
+  const colours = { plat: COL.white, range: 0xeeeeee, wall: 0xffffff, bar: 0xffffff, block: 0xffffff, berm: COL.grey, table: COL.dark, runwall: 0xdcdcdc, post: 0x4a4a4a, container: 0x9a9a9a, beam: 0x3a3a3a, rig: 0x4a4a4a, cable: 0x2a2a2a, barricade: 0xcdcdcd, divider: 0xdcdcdc };
+  buildCity(s, course, edgeMat);
+  // The course's boxes, merged: one mesh per colour (x casts-a-shadow), all their edges in one line set.
+  const groups = new Map(), edges = [];
+  // Cranes over the yards (course.rigs): runway girders both sides, legs to the street, a bridge over
+  // each cable, the cables. Nothing collides; drawn with the course boxes.
+  const extra = [];
+  for (const r of course.rigs || []) {
+    const top = r.top, foot = (course.street != null ? course.street : top - 40);
+    for (const x of [r.x0, r.x1]) {
+      extra.push({ min: [x - 0.35, top, r.z0], max: [x + 0.35, top + 0.9, r.z1], kind: "rig" });
+      for (const zz of [r.z0, r.z1 - 0.7]) extra.push({ min: [x - 0.35, foot, zz], max: [x + 0.35, top, zz + 0.7], kind: "rig" });
+    }
+    const zs = [...new Set(r.cables.filter(c => c.y1 === top).map(c => Math.round(c.z * 2) / 2))];
+    for (const zz of zs) extra.push({ min: [r.x0, top + 0.9, zz - 0.3], max: [r.x1, top + 1.5, zz + 0.3], kind: "rig" });
+    for (const c of r.cables) extra.push({ min: [c.x - 0.025, c.y0, c.z - 0.025], max: [c.x + 0.025, c.y1 === top ? top + 1 : c.y1, c.z + 0.025], kind: "cable" });
+    for (const sp of r.spreaders) extra.push({ min: sp.min, max: sp.max, kind: "rig" });
+  }
+  for (const b of course.boxes.concat(extra)) {
+    if (b.kind === "roof" || b.kind === "prop" || b.vis) continue;   // drawn by buildCity
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const g = new THREE.BoxGeometry(sx, sy, sz).toNonIndexed();
+    g.translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
+    const col = colours[b.kind] || COL.white, cast = b.kind !== "plat" && b.kind !== "range", key = col + ":" + cast;
+    if (!groups.has(key)) groups.set(key, { col, cast, pos: [], nor: [] });
+    const gr = groups.get(key);
+    gr.pos.push(...g.attributes.position.array); gr.nor.push(...g.attributes.normal.array);
+    if (b.kind !== "table" && b.kind !== "cable") edges.push(...new THREE.EdgesGeometry(g).attributes.position.array);
+    if (b.kind === "container") {
+      // Corrugated sides: vertical ribs every 0.3 m, and the door end.
+      for (let zz = b.min[2] + 0.3; zz < b.max[2] - 0.1; zz += 0.3) for (const x of [b.min[0] - 0.005, b.max[0] + 0.005]) edges.push(x, b.min[1] + 0.1, zz, x, b.max[1] - 0.1, zz);
+      for (let xx = b.min[0] + 0.3; xx < b.max[0] - 0.1; xx += 0.3) edges.push(xx, b.min[1] + 0.1, b.min[2] - 0.005, xx, b.max[1] - 0.1, b.min[2] - 0.005);
+    }
+  }
+  for (const gr of groups.values()) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(gr.pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(gr.nor, 3));
+    const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: gr.col }));
+    mesh.castShadow = gr.cast; mesh.receiveShadow = true;
+    s.add(mesh);
+  }
+  { const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(edges, 3)); s.add(new THREE.LineSegments(g, edgeMat)); }
+
+  for (const m of course.marks || []) s.add(markMesh(m));
+  R.muzzle = new THREE.PointLight(0xffd59a, 0, 14, 2);
+  s.add(R.muzzle);
+
+  // The bays: shooting box, the pistol on its table, the steel, the sign.
+  R.bays = course.positions.map(p => {
+    const lines = new THREE.Group();
+    const strip = (w, d, x, z) => { const q = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ color: COL.dark })); q.rotation.x = -Math.PI / 2; q.position.set(x, p.box.y + 0.01, z); lines.add(q); };
+    const hb = p.box.half;
+    strip(hb * 2, 0.08, p.box.x, p.box.z - hb); strip(hb * 2, 0.08, p.box.x, p.box.z + hb);
+    strip(0.08, hb * 2, p.box.x - hb, p.box.z); strip(0.08, hb * 2, p.box.x + hb, p.box.z);
+    s.add(lines);
+
+    const tablePistol = makePistol(false);
+    tablePistol.root.scale.setScalar(2.2);
+    tablePistol.root.rotation.set(-Math.PI / 2, 0, 0.6);
+    tablePistol.root.rotation.order = "XYZ";
+    tablePistol.root.position.set(p.table.x, p.table.y + 0.03, p.table.z);
+    tablePistol.mag.visible = false;
+    s.add(tablePistol.root);
+
+    const rotY = p.plates[0].nx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const plates = p.plates.map(pl => {
+      const grp = new THREE.Group();
+      grp.position.set(pl.x, pl.y, pl.z);
+      grp.rotation.y = rotY;
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, pl.y - p.box.y, 0.08), new THREE.MeshLambertMaterial({ color: 0x555555 }));
+      post.position.set(0, -(pl.y - p.box.y) / 2, -0.08);
+      post.castShadow = true;
+      const face = new THREE.Group();
+      const steelMat = new THREE.MeshLambertMaterial({ color: COL.red, flatShading: true });
+      const steel = new THREE.Mesh(new THREE.BoxGeometry(pl.w, pl.h, 0.06), steelMat);
+      steel.castShadow = true;
+      const canvas = document.createElement("canvas");
+      canvas.width = 512; canvas.height = Math.round(512 * pl.h / pl.w);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.anisotropy = 8;
+      const label = new THREE.Mesh(new THREE.PlaneGeometry(pl.w, pl.h), new THREE.MeshBasicMaterial({ map: tex, transparent: true }));
+      label.position.z = 0.031;
+      face.add(steel, label);
+      grp.add(post, face);
+      s.add(grp);
+      return { grp, face, steelMat, canvas, tex, text: null, state: null, pop: 0, sw: 0, swv: 0 };
+    });
+
+    const sg = p.sign;
+    const canvas = document.createElement("canvas");
+    canvas.width = 1536; canvas.height = Math.round(1536 * sg.h / sg.w);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.anisotropy = 8;
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(sg.w, sg.h), new THREE.MeshBasicMaterial({ map: tex }));
+    sign.position.set(sg.x, sg.y, sg.z);
+    sign.rotation.y = rotY;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(sg.w + 0.2, sg.h + 0.2, 0.1), new THREE.MeshLambertMaterial({ color: COL.dark }));
+    back.position.z = -0.06;
+    sign.add(back);
+    s.add(sign);
+    return { plates, sign: { canvas, tex, text: null }, tablePistol };
+  });
+
+  mergeStatic(s);
+  // The ghost: your best run on this stage, a see-through red runner (added after mergeStatic: it moves).
+  {
+    const m = new THREE.MeshBasicMaterial({ color: COL.red, transparent: true, opacity: 0.32, depthWrite: false });
+    const gh = new THREE.Group();
+    const part = (w, h, d, x, y) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, 0); gh.add(p); };
+    part(0.5, 0.75, 0.28, 0, 1.12); part(0.26, 0.26, 0.26, 0, 1.68); part(0.18, 0.75, 0.2, -0.13, 0.38); part(0.18, 0.75, 0.2, 0.13, 0.38);
+    gh.visible = false;
+    s.add(gh);
+    R.ghost = gh;
+  }
+  R.scene = s;
+  R.fx = [];
+  R.holes = [];
+  return s;
+}
+
+// A painted course mark: big red chevrons pointing along u, a hazard stripe, or a solid line.
+// The plane's x axis is u, its z axis the face normal, so the texture's "right" points along u.
+const MARK_TEX = {};
+function markTexture(m) {
+  const key = [m.style, m.nu, m.nv, Math.round(m.w * 10), Math.round(m.h * 10)].join(":");
+  if (MARK_TEX[key]) return MARK_TEX[key];
+  const PX = 96, c = document.createElement("canvas");
+  c.width = Math.max(16, Math.round(m.w * PX)); c.height = Math.max(16, Math.round(m.h * PX));
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = ctx.strokeStyle = "#d9221a";
+  if (m.style === "line") ctx.fillRect(0, 0, c.width, c.height);
+  else if (m.style === "stripe") {
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height); ctx.fillStyle = "#d9221a";
+    for (let x = -c.height; x < c.width; x += c.height * 1.6) { ctx.beginPath(); ctx.moveTo(x, c.height); ctx.lineTo(x + c.height * 0.8, c.height); ctx.lineTo(x + c.height * 1.6, 0); ctx.lineTo(x + c.height * 0.8, 0); ctx.fill(); }
+  } else {
+    const cw = c.width / m.nu, ch = c.height / m.nv;
+    ctx.lineWidth = Math.min(cw, ch) * 0.2; ctx.lineJoin = "miter"; ctx.lineCap = "butt";
+    for (let i = 0; i < m.nu; i++) for (let j = 0; j < m.nv; j++) {
+      const x0 = i * cw, y0 = j * ch, s = Math.min(cw, ch) * 0.34;
+      ctx.beginPath();
+      ctx.moveTo(x0 + cw / 2 - s * 0.6, y0 + ch / 2 - s);
+      ctx.lineTo(x0 + cw / 2 + s * 0.6, y0 + ch / 2);
+      ctx.lineTo(x0 + cw / 2 - s * 0.6, y0 + ch / 2 + s);
+      ctx.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 8;
+  return (MARK_TEX[key] = t);
+}
+// ------------------------------------------------------------------------------------- the city
+// Window grid on a canvas, tiled by UVs scaled to each face's size (one cell = 3.2 x 3.6 m), so every
+// building shares one texture and one material.
+function windowTexture() {
+  if (R.winTex) return R.winTex;
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const x = c.getContext("2d");
+  x.fillStyle = "#f1f1f1"; x.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    x.fillStyle = (i + j) % 2 ? "#d2d2d2" : "#d9d9d9";
+    x.fillRect(i * 64 + 9, j * 64 + 12, 46, 36);
+    x.fillStyle = "#e6e6e6"; x.fillRect(i * 64 + 9, j * 64 + 46, 46, 3);    // sill
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+  return (R.winTex = t);
+}
+function windowBox(sx, sy, sz) {
+  const g = new THREE.BoxGeometry(sx, sy, sz), uv = g.attributes.uv;
+  // Faces in order px, nx, py, ny, pz, nz - 4 vertices each: [face width, face height].
+  const dims = [[sz, sy], [sz, sy], [sx, sz], [sx, sz], [sx, sy], [sx, sy]];
+  for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) { const i = f * 4 + v; uv.setXY(i, uv.getX(i) * dims[f][0] / 6.4, uv.getY(i) * dims[f][1] / 7.2); }
+  return g;
+}
+function buildCity(s, course, edgeMat) {
+  const win = new THREE.MeshLambertMaterial({ map: windowTexture() }), roofM = new THREE.MeshLambertMaterial({ color: 0xececec });
+  const red = new THREE.MeshBasicMaterial({ color: COL.red }), farEdge = new THREE.LineBasicMaterial({ color: 0xc8c8c8 });
+  // Every building goes into ONE merged mesh (sides with windows, roofs plain) and two line sets, so
+  // the whole skyline is a handful of draw calls instead of hundreds.
+  const acc = { pos: [], nor: [], uv: [], side: [], cap: [], lines: [], near: [] };
+  const block = (min, max, opts = {}) => {
+    const sx = max[0] - min[0], sy = max[1] - min[1], sz = max[2] - min[2];
+    const g = windowBox(sx, sy, sz), m = { position: { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 } };
+    g.translate(m.position.x, m.position.y, m.position.z);
+    const base = acc.pos.length / 3;
+    acc.pos.push(...g.attributes.position.array); acc.nor.push(...g.attributes.normal.array); acc.uv.push(...g.attributes.uv.array);
+    for (const gr of g.groups) for (let i = gr.start; i < gr.start + gr.count; i++) (gr.materialIndex === 2 || gr.materialIndex === 3 ? acc.cap : acc.side).push(g.index.array[i] + base);
+    (opts.edge ? acc.near : acc.lines).push(...new THREE.EdgesGeometry(g).attributes.position.array);
+    if (opts.neon) {   // a red band just under the roofline
+      const band = new THREE.Mesh(new THREE.BoxGeometry(sx + 0.12, 0.45, sz + 0.12), red);
+      band.position.set(m.position.x, max[1] - 1.1, m.position.z); s.add(band);
+    }
+    if (opts.mast) {   // a mast with a red light
+      const h = opts.mast, mm = new THREE.Mesh(new THREE.BoxGeometry(0.25, h, 0.25), new THREE.MeshLambertMaterial({ color: 0x9a9a9a }));
+      mm.position.set(m.position.x + sx * 0.2, max[1] + h / 2, m.position.z - sz * 0.15); s.add(mm);
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.35, 8, 6), red); l.position.set(mm.position.x, max[1] + h + 0.2, mm.position.z); s.add(l);
+    }
+    return m;
+  };
+  for (const d of course.deco || []) {
+    if (d.type === "body") block(d.min, d.max, { edge: edgeMat });
+    if (d.type === "tower") {
+      block(d.min, d.max, d);
+      if (d.bill) s.add(billboard(d.bill, d.min[2], d.max[2]));
+    }
+    if (d.type === "street") {
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(700, d.z1 - d.z0), new THREE.MeshLambertMaterial({ color: 0xdedede }));
+      g.rotation.x = -Math.PI / 2; g.position.set(0, d.y, (d.z0 + d.z1) / 2); s.add(g);
+    }
+  }
+  // Wall-run walls: the near face of a tall tower.
+  for (const b of course.boxes) if (b.vis) block(b.vis.min, b.vis.max, { edge: edgeMat, neon: b.vis.neon });
+  {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(acc.pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(acc.nor, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(acc.uv, 2));
+    g.setIndex(acc.side.concat(acc.cap));
+    g.addGroup(0, acc.side.length, 0); g.addGroup(acc.side.length, acc.cap.length, 1);
+    const city = new THREE.Mesh(g, [win, roofM]);
+    city.receiveShadow = true;
+    s.add(city);
+    for (const [arr, mat] of [[acc.lines, farEdge], [acc.near, edgeMat]]) {
+      const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.Float32BufferAttribute(arr, 3));
+      s.add(new THREE.LineSegments(lg, mat));
+    }
+  }
+  // Roof props.
+  const white = new THREE.MeshLambertMaterial({ color: 0xf4f4f4 }), grey = new THREE.MeshLambertMaterial({ color: 0xbdbdbd }), dark = new THREE.MeshLambertMaterial({ color: 0x3a3a3a });
+  for (const b of course.boxes) {
+    if (b.kind !== "prop") continue;
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const add = (geo, mat, x, y, z, edges = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; if (edges) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat)); s.add(m); return m; };
+    if (b.style === "ac") {
+      add(new THREE.BoxGeometry(sx, sy, sz), white, cx, cy, cz);
+      const fan = add(new THREE.CylinderGeometry(Math.min(sx, sz) * 0.32, Math.min(sx, sz) * 0.32, 0.04, 16), dark, cx, b.max[1] + 0.02, cz, false);
+      fan.castShadow = false;
+    } else if (b.style === "vent") {
+      add(new THREE.CylinderGeometry(sx * 0.42, sx * 0.42, sy, 10), grey, cx, cy, cz);
+      add(new THREE.CylinderGeometry(sx * 0.62, sx * 0.5, 0.18, 10), grey, cx, b.max[1], cz);
+    } else if (b.style === "tank") {
+      const r = sx / 2, legs = 0.5;
+      add(new THREE.CylinderGeometry(r, r, sy - legs, 14), white, cx, b.min[1] + legs + (sy - legs) / 2, cz);
+      add(new THREE.ConeGeometry(r * 1.02, 0.5, 14), white, cx, b.max[1] + 0.25, cz);
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(new THREE.BoxGeometry(0.1, legs, 0.1), dark, cx + dx * r * 0.6, b.min[1] + legs / 2, cz + dz * r * 0.6, false);
+    } else if (b.style === "mast") {
+      add(new THREE.BoxGeometry(sx, sy, sz), grey, cx, cy, cz, false);
+      const l = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), red); l.position.set(cx, b.max[1] + 0.1, cz); s.add(l);
+    }
+  }
+}
+// A red billboard on a tower's face toward the course: two lines and a reference.
+function billboard(b, z0, z1) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 384;
+  const x = c.getContext("2d");
+  x.fillStyle = "#d9221a"; x.fillRect(0, 0, 1024, 384);
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.font = "bold 92px Arial Black, Arial, sans-serif";
+  x.fillText(b.lines[0].toUpperCase(), 512, 130, 960); x.fillText(b.lines[1].toUpperCase(), 512, 240, 960);
+  x.font = "bold 44px monospace"; x.fillText(b.lines[2], 512, 330);
+  const t = new THREE.CanvasTexture(c); t.anisotropy = 8;
+  const w = Math.min(14, (z1 - z0) - 1), m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.375), new THREE.MeshBasicMaterial({ map: t }));
+  m.position.set(b.face + b.nx * 0.05, b.y, (z0 + z1) / 2);
+  m.rotation.y = b.nx > 0 ? Math.PI / 2 : -Math.PI / 2;
+  return m;
+}
+
+function markMesh(m) {
+  const mat = new THREE.MeshBasicMaterial({ map: markTexture(m), transparent: true, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(m.w, m.h), mat);
+  const n = new THREE.Vector3(...m.n), u = new THREE.Vector3(...m.u), v = new THREE.Vector3().crossVectors(n, u);
+  mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, v, n));
+  mesh.position.set(m.c.x + n.x * 0.015, m.c.y + n.y * 0.015, m.c.z + n.z * 0.015);
+  return mesh;
+}
+
+// Text on a canvas, word-wrapped and shrunk until it fits.
+function fitText(ctx, text, w, h, maxSize, font) {
+  for (let size = maxSize; size >= 12; size -= 2) {
+    ctx.font = `${font.replace("SIZE", size)}`;
+    const words = String(text).split(/\s+/), lines = [];
+    let line = "";
+    for (const word of words) {
+      const t = line ? line + " " + word : word;
+      if (ctx.measureText(t).width > w && line) { lines.push(line); line = word; } else line = t;
+    }
+    if (line) lines.push(line);
+    const lh = size * 1.15;
+    if (lines.length * lh <= h && lines.every(l => ctx.measureText(l).width <= w)) return { lines, lh, size };
+  }
+  return { lines: [String(text)], lh: 14, size: 12 };
+}
+
+function drawPlate(p, text, state) {
+  if (p.text === text && p.state === state) return;
+  p.text = text; p.state = state;
+  const c = p.canvas, ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, c.width, c.height);
+  p.steelMat.color.setHex(state === "dead" || /^done/.test(state) ? COL.deadPlate : COL.red);
+  if (/^done/.test(state)) {
+    // An order question's plate, shot in its turn: its number, big, and the text small underneath.
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "900 170px 'Arial Black', 'Segoe UI', sans-serif";
+    ctx.fillText(state.slice(5), c.width / 2, c.height * 0.4);
+    ctx.fillStyle = "#9a9a9a";
+    const f = fitText(ctx, text || "", c.width - 60, c.height * 0.22, 40, "700 SIZEpx 'Segoe UI', sans-serif");
+    f.lines.forEach((l, i) => ctx.fillText(l, c.width / 2, c.height * 0.8 + (i - (f.lines.length - 1) / 2) * f.lh));
+  } else if (text) {
+    const pad = 34, f = fitText(ctx, text, c.width - pad * 2, c.height - pad * 2, 96, "900 SIZEpx 'Arial Black', 'Segoe UI', sans-serif");
+    ctx.fillStyle = state === "dead" ? "#777" : "#fff";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const top = c.height / 2 - (f.lines.length - 1) * f.lh / 2;
+    f.lines.forEach((l, i) => ctx.fillText(l, c.width / 2, top + i * f.lh));
+    if (/^live:/.test(state)) {
+      // Hits so far on the right plate: filled pips, the ones still needed hollow.
+      const n = +state.slice(5), N = CFG.HITS_RIGHT, r = 16, gap = 50, y = c.height - 30;
+      for (let k = 0; k < N; k++) {
+        ctx.beginPath(); ctx.arc(c.width / 2 + (k - (N - 1) / 2) * gap, y, r, 0, Math.PI * 2);
+        ctx.lineWidth = 6; ctx.strokeStyle = "#fff"; ctx.stroke();
+        if (k < n) { ctx.fillStyle = "#fff"; ctx.fill(); }
+      }
+    }
+  }
+  p.tex.needsUpdate = true;
+}
+
+function drawSign(sg, title, sub) {
+  const key = title + "|" + sub;
+  if (sg.text === key) return;
+  sg.text = key;
+  const c = sg.canvas, ctx = c.getContext("2d");
+  ctx.fillStyle = "#fbfbfb"; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = "#d9221a"; ctx.fillRect(0, 0, c.width, 14);
+  ctx.fillStyle = "#1b1b1b"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "700 34px 'Segoe UI', sans-serif";
+  ctx.fillStyle = "#d9221a";
+  ctx.fillText(String(sub || "").toUpperCase(), c.width / 2, 48);
+  ctx.fillStyle = "#1b1b1b";
+  const f = fitText(ctx, title, c.width - 80, c.height - 100, 70, "700 SIZEpx 'Segoe UI', sans-serif");
+  const top = 70 + (c.height - 70) / 2 - (f.lines.length - 1) * f.lh / 2;
+  f.lines.forEach((l, i) => ctx.fillText(l, c.width / 2, top + i * f.lh));
+  sg.tex.needsUpdate = true;
+}
+
+// ------------------------------------------------------------------------------------ effects
+function shatter(at, nx, colour, n = 26) {
+  for (let i = 0; i < n; i++) {
+    const g = new THREE.TetrahedronGeometry(0.06 + Math.random() * 0.12);
+    const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: colour, flatShading: true, transparent: true }));
+    mesh.position.set(at.x, at.y + (Math.random() - 0.5) * 0.9, at.z + (Math.random() - 0.5) * 1.4);
+    R.scene.add(mesh);
+    R.fx.push({ mesh, life: 1.6, age: 0, v: new THREE.Vector3(-nx * (1 + Math.random() * 4) + (Math.random() - 0.5), 1 + Math.random() * 4, (Math.random() - 0.5) * 5),
+      spin: new THREE.Vector3(Math.random() * 9, Math.random() * 9, Math.random() * 9) });
+  }
+}
+function puff(at, colour = 0x9a9a9a) {
+  for (let i = 0; i < 6; i++) {
+    const mesh = new THREE.Mesh(new THREE.TetrahedronGeometry(0.025 + Math.random() * 0.03), new THREE.MeshBasicMaterial({ color: colour, transparent: true }));
+    mesh.position.set(at.x, at.y, at.z);
+    R.scene.add(mesh);
+    R.fx.push({ mesh, life: 0.5, age: 0, v: new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 3, (Math.random() - 0.5) * 3), spin: new THREE.Vector3(5, 5, 5) });
+  }
+}
+function hole(at, from) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(0.03, 6), new THREE.MeshBasicMaterial({ color: 0x111111 }));
+  m.position.set(at.x, at.y, at.z);
+  m.lookAt(from.x, from.y, from.z);
+  m.translateZ(0.01);
+  R.scene.add(m);
+  R.holes.push(m);
+  if (R.holes.length > 80) R.scene.remove(R.holes.shift());
+}
+function tickFx(dt) {
+  R.fx = R.fx.filter(f => {
+    f.age += dt;
+    f.v.y -= 14 * dt;
+    f.mesh.position.addScaledVector(f.v, dt);
+    f.mesh.rotation.x += f.spin.x * dt; f.mesh.rotation.y += f.spin.y * dt;
+    f.mesh.material.opacity = Math.max(0, 1 - f.age / f.life);
+    if (f.age < f.life) return true;
+    R.scene.remove(f.mesh);
+    f.mesh.geometry.dispose();
+    return false;
+  });
+}
+
+// --------------------------------------------------------------------------------- per frame
+// view: { ads (0..1), recoil, kick, bob, now (s), speed }
+function renderFrame(pl, st, view, dt) {
+  const cam = R.camera;
+  const c = view.cam, ln = view.lean || { x: 0, z: 0, roll: 0 }, rec = view.rec || { p: 0, y: 0 };
+  cam.position.set(pl.pos.x + c.x + ln.x, pl.pos.y + eyeHeight(pl) + c.y, pl.pos.z + c.z + ln.z);
+  cam.rotation.set(pl.pitch + view.kick + rec.p, c.yaw + rec.y, c.roll + ln.roll);
+  if (R.ghost) {
+    const g = view.ghost;
+    R.ghost.visible = !!g && Math.hypot(g.x - cam.position.x, g.z - cam.position.z) > 1.2;   // never in your face
+    if (g) { R.ghost.position.set(g.x, g.y, g.z); R.ghost.rotation.y = g.yaw; }
+  }
+  if (R.muzzle) { R.muzzle.position.copy(cam.position); R.muzzle.intensity = Math.max(0, R.muzzle.intensity - dt * 60); }
+  tickBrass(dt);
+  const fov = CFG.FOV + (CFG.ADS_FOV - CFG.FOV) * view.ads + (Math.min(8, Math.max(0, view.speed - CFG.RUN) * 1.2) + c.fov) * (1 - view.ads);
+  if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+  R.sun.position.set(pl.pos.x + 25, pl.pos.y + 55, pl.pos.z + 15);
+  R.sun.target.position.set(pl.pos.x, pl.pos.y, pl.pos.z + 10);
+
+  // Steel and signs.
+  st.course.positions.forEach((p, b) => {
+    const rb = R.bays[b], q = bayQuestion(st, b);
+    rb.plates.forEach((pp, i) => {
+      if (q) drawPlate(pp, q.options[i].text, !st.dead[b][i] ? (q.options[i].ok && st.hits ? "live:" + st.hits : "live") : q.kind === "order" ? "done:" + (q.options[i].order + 1) : "dead");
+      else drawPlate(pp, null, "live");
+      pp.pop = Math.max(0, pp.pop - dt);
+      // Steel that's hit and stays up rocks back on its hinge (a spring about the top edge).
+      pp.swv += (-140 * pp.sw - 5 * pp.swv) * Math.min(dt, 1 / 30); pp.sw = Math.max(-0.15, pp.sw + pp.swv * Math.min(dt, 1 / 30));
+      pp.face.rotation.x = pp.sw;
+      const k = pp.pop > 0.25 ? 0 : 1 - pp.pop / 0.25;   // hidden, then rises back up
+      pp.face.scale.y = Math.max(0.001, k);
+      pp.face.position.y = -(1 - k) * 0.6 + (pl => pl.h / 2 - pl.h / 2 * Math.cos(pp.sw))(st.course.positions[b].plates[i]);
+      pp.face.position.z = -st.course.positions[b].plates[i].h / 2 * Math.sin(pp.sw);
+    });
+    if (q) drawSign(rb.sign, q.prompt, (q.sub ? q.sub + "  ·  " : "") + (st.qi[b] + 1) + " of " + st.content.bays[b].questions.length);
+    else drawSign(rb.sign, b < st.bay || st.done ? "Bay " + (b + 1) + " cleared" : "Bay " + (b + 1), b < st.bay || st.done ? "" : "clear the bay before to go hot");
+    rb.tablePistol.root.visible = !(b === st.bay && st.gun && !st.done);
+  });
+  tickFx(dt);
+
+  updateViewmodel(st, view, pl, dt);
+  tickSmoke(dt);
+  R.renderer.clear();
+  R.renderer.render(R.scene, cam);
+  if ((st.gun && !st.done) || BRASS.length || SMOKE.length) {
+    R.vm.root.visible = !!(st.gun && !st.done);
+    R.renderer.clearDepth();
+    R.renderer.render(R.vmScene, R.vmCamera);
+  }
+}
+
+// The pistol in your hands: hip or sights, bob, recoil, and the manipulations of the drill.
+function updateViewmodel(st, view, pl, dt = 0) {
+  const g = st.gun, vm = R.vm;
+  if (!g) { R.hadGun = false; return; }
+  const now = st.t, a = g.anim, since = a ? now - a.t : 99;
+  // Poses ease in and out: sprinting on the ground (muzzle down, canted in), wall-running (tilted off
+  // the wall), sliding (low), and the draw when the pistol is first in your hand.
+  const ease = (v, to, rate) => v + (to - v) * Math.min(1, dt * rate);
+  if (!R.hadGun) { R.hadGun = true; R.drawT = view.now || 0; }
+  const sprinting = !!view.sprint && pl && pl.onGround && !pl.sliding && (view.speed || 0) > 6 && view.ads < 0.2 && !g.drill;
+  R.sprintK = ease(R.sprintK || 0, sprinting ? 1 : 0, sprinting ? 7 : 14);
+  R.wallK = ease(R.wallK || 0, pl && pl.wall ? pl.wall.n.x : 0, 10);
+  R.slideK = ease(R.slideK || 0, pl && pl.sliding ? 1 : 0, 10);
+  const drawS = Math.min(1, ((view.now || 0) - (R.drawT || 0)) / 0.38), drawK = (1 - drawS) * (1 - drawS);
+  const hip = { x: 0.15, y: -0.155, z: -0.4 }, ads = { x: 0, y: -0.0588, z: -0.3 };
+  const k = view.ads;
+  let x = hip.x + (ads.x - hip.x) * k, y = hip.y + (ads.y - hip.y) * k, z = hip.z + (ads.z - hip.z) * k;
+  let rx = 0, ry = 0.04 * (1 - k), rz = 0;
+  const sk = R.sprintK, c0 = view.cam;
+  x += 0.03 * sk; y -= 0.05 * sk; z += 0.06 * sk;
+  rx -= 0.55 * sk; ry += 0.35 * sk; rz += 0.3 * sk;
+  y += Math.abs(Math.sin(c0.phase)) * 0.018 * sk; x += Math.sin(c0.phase) * 0.012 * sk;   // the run cycle, bigger
+  rz += R.wallK * 0.22; x += R.wallK * 0.02;
+  y -= 0.025 * R.slideK; rz += 0.18 * R.slideK;
+  y -= 0.16 * drawK; rx -= 0.7 * drawK; rz += 0.4 * drawK;
+  const br = (view.now || 0), still = 1 - Math.min(1, c0.move) ;
+  y += Math.sin(br * 1.7) * 0.0022 * still * (1 - k * 0.7);
+  x += Math.sin(br * 0.85) * 0.0015 * still * (1 - k * 0.7);
+  // Sway (lags the look), stride bob (a figure-eight), the landing dip, and drift with vertical speed.
+  const c = view.cam, loose = 1 - k * 0.8;
+  x += (c.sway.x + Math.sin(c.phase) * 0.012 * c.move) * loose;
+  y += (c.sway.y - Math.abs(Math.sin(c.phase)) * 0.01 * c.move + c.dip * 0.35 - Math.max(-0.025, Math.min(0.025, c.airVy * 0.004))) * loose;
+  ry += c.sway.x * 1.2 * loose; rx += c.sway.y * 1.2 * loose; rz += -c.sway.x * 0.8 * loose;
+
+  // Manipulation pose: canted in toward the middle while the drill is on.
+  const drilling = !!(g.drill || (a && since < CFG.STEP_TIME && a.kind !== "shot" && a.kind !== "click"));   // a real boolean: three.js only hides visible === false
+  if (drilling) { x -= 0.06; y += 0.02; rz += 0.55; rx += 0.25; }
+
+  // Recoil: springs driven by main.js (snap back, a little overshoot, a random twist).
+  if (view.vk) { z += view.vk.z * 0.06; rx += view.vk.rx * 0.03; rz += view.vk.rz * 0.02; y += view.vk.rx * 0.004; }
+
+  // The slide: back for a moment on each shot, locked back on empty, racked by hand.
+  let slideBack = g.slideBack ? 0.045 : 0;
+  // The cycle: slams back in 25 ms, rides forward again over 60 ms.
+  if (a && a.kind === "shot" && since < 0.085) slideBack = Math.max(slideBack, since < 0.025 ? 0.05 * since / 0.025 : 0.05 * (1 - (since - 0.025) / 0.06) ** 2);
+  // Trigger: pressed as the shot breaks, reset after.
+  vm.trigger.rotation.x = a && a.kind === "shot" && since < 0.09 ? 0.45 : a && a.kind === "click" && since < 0.12 ? 0.45 : 0;
+  if (vm.index) vm.index.position.z = vm.trigger.rotation.x ? -0.048 : -0.055;
+  if (vm.index) vm.index.position.y = vm.trigger.rotation.x ? -0.016 : -0.008;
+  if (a && /Rack|Release/.test(a.kind) && since < CFG.STEP_TIME) slideBack = 0.055 * Math.sin(Math.PI * Math.min(1, since / CFG.STEP_TIME));
+  vm.slide.position.z = -0.03 + slideBack;
+
+  // The magazine: gone, sliding in, or falling out.
+  let magY = g.mag === null ? -0.25 : 0;
+  if (a && /Insert/.test(a.kind) && since < CFG.STEP_TIME) magY = -0.12 * (1 - since / CFG.STEP_TIME);
+  if (a && a.kind === "Seat it" && since < CFG.STEP_TIME) magY = 0.008 * Math.sin(Math.PI * since / CFG.STEP_TIME);
+  if (a && (a.kind === "Drop the empty" || a.kind === "fumble") && since < 0.4) magY = -0.4 * (since / 0.4) ** 2;
+  vm.mag.position.y = magY;
+  vm.mag.visible = magY > -0.24;
+  if (a && a.kind === "fumble" && since < 0.3) { rz += Math.sin(since * 60) * 0.08 * (1 - since / 0.3); }
+
+  // The left hand: off screen, or doing the step.
+  const L = vm.left;
+  L.visible = drilling;
+  vm.support.visible = vm.sThumb.visible = !drilling;   // two hands on the gun, except mid-drill
+  if (drilling) {
+    const s = a ? Math.min(1, since / CFG.STEP_TIME) : 1;
+    if (a && /Rack|Release/.test(a.kind)) L.position.set(x + 0.02, y + 0.05, z + 0.1 - 0.05 * Math.sin(Math.PI * s));
+    else if (a && /Insert|Seat/.test(a.kind)) L.position.set(x - 0.02, y - 0.13 + 0.03 * s, z + 0.07);
+    else L.position.set(x - 0.11, y - 0.06, z + 0.03);
+  }
+
+  vm.gun.position.set(x, y, z);
+  vm.gun.rotation.set(rx, ry, rz);
+  R.flash.visible = !!(a && a.kind === "shot" && since < 0.04);
+  if (R.flash.visible) { R.flash.rotation.z = Math.random() * 3; R.flash.scale.setScalar(0.8 + Math.random() * 0.5); }
+  if (a && a.kind === "shot" && a.t !== R.lastShotT) { R.lastShotT = a.t; puffSmoke(2); }
+}
