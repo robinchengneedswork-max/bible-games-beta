@@ -19,14 +19,42 @@ function mulberry(seed) {
   };
 }
 
-function generateCourse(seed, bays = CFG.BAYS) {
+// Turns (user 2026-12-04: "turn the course ... wanting to mess with direction in the campaigns"): the course
+// is built in LEGS - five obstacles and a bay - each generated straight along +z in its own local frame
+// exactly as before, dressed as a city in that frame (city.js is unchanged), then turned a quarter-turn
+// multiple and moved into place. At a bay the course runs straight on, or turns 90 deg AWAY from the range
+// (the range has that side): the bay is the corner. Headings never point back (-z), so legs can't cross.
+//   opts.turns: [bool per bay] (campaigns); default: seeded, CFG.TURN_P per bay but the last.
+// Everything that faces somewhere carries a world vector after the transform: plates/sign n (nx, nz),
+// bay.face (box -> range), ladder d, wall out (outV), wp d (the leg's heading, for the bot), plat dir.
+const QC = [[1, 0], [0, 1], [-1, 0], [0, -1]];   // [cos, sin] of q quarter turns
+const qcs = q => QC[((q % 4) + 4) % 4];
+function xfVec(x, z, X) { const [c, s] = qcs(X.q); return { x: x * c + z * s, z: -x * s + z * c }; }
+function xfPt(x, z, X) { const v = xfVec(x, z, X); return { x: v.x + X.ox, z: v.z + X.oz }; }
+function xfAABB(min, max, X) {
+  const a = xfPt(min[0], min[2], X), b = xfPt(max[0], max[2], X);
+  return { min: [Math.min(a.x, b.x), min[1], Math.min(a.z, b.z)], max: [Math.max(a.x, b.x), max[1], Math.max(a.z, b.z)] };
+}
+const yawOf = d => Math.atan2(-d.x, -d.z);         // the yaw that looks along a horizontal direction
+
+function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
   const rng = mulberry(seed);
   const range = (a, b) => a + rng() * (b - a);
-  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [];
+  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [];
   // A painted mark on a face: centre, face normal n, the direction its chevrons point (u), size along
   // u (w) and across (h), chevrons along/across (nu, nv). style: "chev" | "stripe" | "line".
   const mark = (c, n, u, w, h, nu, nv, style = "chev") => marks.push({ c, n, u, w, h, nu, nv, style });
   const FWD = [0, 0, 1], UP = [0, 1, 0];
+  // A duck bar across the deck - or (40 %) an I-beam hung from a crane in the same place.
+  const duckBar = (x0, x1, by, z0, dz) => {
+    if (rng() < 0.4) {
+      const r = rig(z0 - 6, z0 + 6, by + range(8, 10));
+      box(x0, by, z0, x1, by + 0.55, z0 + 0.45, "beam");
+      for (const x of [x0 + 0.15, x1 - 0.15]) r.cables.push({ x, y0: by + 0.55, y1: r.top, z: z0 + 0.22 });
+      return;
+    }
+    box(x0, by, z0, x1, by + 3.3, z0 + dz, "bar");
+  };
   const box = (x0, y0, z0, x1, y1, z1, kind, extra = {}) => {
     const b = { min: [x0, y0, z0], max: [x1, y1, z1], kind, ...extra };
     boxes.push(b);
@@ -34,6 +62,18 @@ function generateCourse(seed, bays = CFG.BAYS) {
   };
   // A platform: top at y, from z to z+len, centred on cx.
   const plat = (cx, y, z, len, wid) => box(cx - wid / 2, y - 1.2, z, cx + wid / 2, y, z + len, "plat", { plat: true });
+  // The bail-out (user 2026-12-03: "a secondary and less good pass condition ... you get rewarded for
+  // running well by going faster but you don't get hard gated"): under a section you can fail, a pit
+  // floor (kind "pit", a respawn point, so a fall lands you there and not back at the start), and on
+  // the far roof's face a ladder up out of it. Walk over, E / click, climb: slow, but through.
+  //   x0..x1, z0..z1: the pit; floor: its top; face: the far roof { x, w, z, top }.
+  const bail = (x0, x1, z0, z1, floor, face) => {
+    box(x0, floor - 1.2, z0, x1, floor, z1, "pit", { plat: true, pit: true });
+    if (face.top - 1.2 > floor) box(face.x - face.w / 2, floor, face.z, face.x + face.w / 2, face.top - 1.2, face.z + 1, "face");
+    const lx = Math.max(x0 + 0.6, Math.min(x1 - 0.6, face.x));
+    ladders.push({ x: lx, z: face.z, y0: floor, y1: face.top, w: 0.7 });
+    mark({ x: lx, y: floor, z: face.z - 1.6 }, UP, FWD, 2.4, 0.9, 2, 1);            // floor chevrons to the ladder's foot
+  };
   let seg = "start";
   const wp = (x, z, act = null, extra = {}) => waypoints.push({ x, z, act, seg, ...extra });
 
@@ -66,7 +106,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     bar() {
       const wid = range(5, 7);
       plat(cx, y, z, 13, wid);
-      box(cx - wid / 2, y + 1.2, z + 6, cx + wid / 2, y + 4.5, z + 6.7, "bar");
+      duckBar(cx - wid / 2, cx + wid / 2, y + 1.2, z + 6, 0.7);
       mark({ x: cx, y: y + 2.15, z: z + 6 }, [0, 0, -1], [0, -1, 0], 1.3, wid * 0.85, 1, 5);      // duck: down arrows
       mark({ x: cx, y: y + 1.32, z: z + 6 }, [0, 0, -1], [1, 0, 0], wid, 0.24, 1, 1, "stripe");  // hazard edge
       mark({ x: cx, y, z: z + 3.6 }, UP, FWD, 2.2, 1.8, 3, 1);                                     // floor run-in
@@ -99,11 +139,33 @@ function generateCourse(seed, bays = CFG.BAYS) {
     const lane = wx - side * (CFG.HALF + 0.15);
     wp(lane, z + 6);
     wp(lane, z + 9.75, "jump");
-    wp(wx + side * 0.6, z + 10 + g + 1.5);            // steer into the wall: holding W along it
+    const Y = y, zL = z + 10 + g;
+    if (rng() < 0.3) {
+      // Crane variant: the wall-run comes down onto a hung container under the end of the wall, then a
+      // hop onto the roof.
+      const xc = wx - side * 1.27, yc = y - drop, zc = zL - 2.2, lc = range(6.5, 7.2), gr = range(2.5, 3);
+      const r = rig(z + 8, zc + lc + 2, Y + range(10, 12));
+      container(r, xc, yc, zc, lc);
+      mark({ x: xc, y: yc, z: zc + lc - 0.35 }, UP, FWD, 0.5, 2, 1, 1, "line");
+      wp(wx + side * 0.6, zc + 0.2);
+      wp(xc, zc + 1.6);
+      wp(xc, zc + lc - 1.2);
+      wp(xc, zc + lc - 0.35, "jump");
+      y = yc + range(-0.4, 0.2);
+      const zr = zc + lc + gr;
+      plat(cx, y, zr, 10, wid);
+      bail(cx - wid / 2 + 0.2, cx + wid / 2 - 0.2, z + 10, zr, Math.min(y, yc - 2.6) - 2.1, { x: cx, w: wid, z: zr, top: y });
+      wp(cx, zr + 2);
+      wp(cx, zr + 5);
+      z = zr + 10;
+      return;
+    }
+    wp(wx + side * 0.6, zL + 1.5);            // steer into the wall: holding W along it
     y -= drop;
-    plat(cx, y, z + 10 + g, 10, wid);
-    wp(cx, z + 10 + g + 5);
-    z += 10 + g + 10;
+    plat(cx, y, zL, 10, wid);
+    bail(cx - wid / 2 + 0.2, cx + wid / 2 - 0.2, z + 10, zL, y - 3.4, { x: cx, w: wid, z: zL, top: y });
+    wp(cx, zL + 5);
+    z = zL + 10;
   };
   // Chimney (user 2026-12-01: "go back and forth ... jumping and wall running to jump up"): two tower
   // faces either side of a pit, and a ledge high up at the far end (6.2-7.4 m). Holding W and Space gets
@@ -117,7 +179,8 @@ function generateCourse(seed, bays = CFG.BAYS) {
       const xf = cx + s * gap / 2;
       box(Math.min(xf, xf + s * 0.8), y - 6, z + 6, Math.max(xf, xf + s * 0.8), y + H + 6, zl + 4, "runwall", { out: s });
     }
-    box(cx - gap / 2, y + H - 3, zl, cx + gap / 2, y + H, zl + 10, "plat", { plat: true });
+    box(cx - gap / 2, y - 1.2, zl, cx + gap / 2, y + H, zl + 10, "plat", { plat: true });
+    bail(cx - gap / 2, cx + gap / 2, Z, zl, y, { x: cx, w: gap, z: zl, top: y + H });   // kick up it, or climb the long ladder
     mark({ x: cx, y: y + H - 1.5, z: zl - 0.02 }, [0, 0, -1], UP, 2.2, gap * 0.8, 2, 1);
     wp(cx + s0 * (gap / 2 - 0.5), Z - 1.2);
     wp(cx + s0 * (gap / 2 - 0.5), Z - 0.3, "jump");
@@ -153,6 +216,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     const zl = Z + n * L + 1.5;
     y -= drop;
     plat(cx, y, zl, 10, 6);
+    bail(cx - lw / 2, cx + lw / 2, Z, zl, y - 3.4, { x: cx, w: 6, z: zl, top: y });
     wp(cx, zl + 2.5);
     wp(cx, zl + 6);
     z = zl + 10;
@@ -216,6 +280,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     y = Math.min(yB, Y) - range(0.5, 0.8);
     cx = wc + side * 3.2;
     plat(cx, y, zR, 10, 6.5);
+    bail(Math.min(wx, wc), Math.max(wx, wc), Z, zR, Math.min(yA, yB) - 2.6 - 2.1, { x: cx, w: 6.5, z: zR, top: y });
     wp(cx, zR + 2.5);
     wp(cx, zR + 6);
     z = zR + 10;
@@ -251,6 +316,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     wp(px, pz - 0.35, "jump");
     y = top + range(-0.4, 0.2);
     plat(cx, y, pz + gE, 9, wid);
+    bail(cx - wid / 2, cx + wid / 2, z + 8, pz + gE, Math.min(y, ...beams.map(b => b.top)) - 1.25 - 2.1, { x: cx, w: wid, z: pz + gE, top: y });
     wp(cx, pz + gE + 2);
     wp(cx, pz + gE + 5);
     r.z1 = pz + 2;
@@ -260,6 +326,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
   SEGMENTS.stones = function () {
     const wid = range(5, 7);
     plat(cx, y, z, 6, wid);
+    const hung = rng() < 0.35 && rig(z + 4, z + 40, y + range(10, 12));   // crane variant: the first two pads are hung containers
     z += 6;
     for (let i = 0; i < 3; i++) {
       // A sprint jump carries ~6.2 m: gap + pad must be more than that, or you sail over the pad.
@@ -267,7 +334,8 @@ function generateCourse(seed, bays = CFG.BAYS) {
       wp(cx, z - 0.25, "jump");
       mark({ x: cx, y, z: z - 0.35 }, UP, FWD, 0.5, Math.min(w, 3), 1, 1, "line");
       cx += dx;
-      plat(cx, y, z + g, len, w);
+      if (hung && !last) container(hung, cx, y, z + g, len); else plat(cx, y, z + g, len, w);
+      if (hung && last) hung.z1 = z;
       wp(cx, z + g + Math.min(1.2, len / 2));
       z += g + len;
     }
@@ -295,7 +363,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     // slide doesn't steer: a 3 m run-up first to line up on it.
     const wid = range(5, 7), g = range(3.6, 4.6), R = 3, L = R + 8.4;
     plat(cx, y, z, L, wid);
-    box(cx - wid / 2, y + 1.2, z + R + 5, cx + wid / 2, y + 4.5, z + R + 5.7, "bar");
+    duckBar(cx - wid / 2, cx + wid / 2, y + 1.2, z + R + 5, 0.7);
     mark({ x: cx, y: y + 2.15, z: z + R + 5 }, [0, 0, -1], [0, -1, 0], 1.3, wid * 0.85, 1, 5);
     mark({ x: cx, y: y + 1.32, z: z + R + 5 }, [0, 0, -1], [1, 0, 0], wid, 0.24, 1, 1, "stripe");
     mark({ x: cx, y, z: z + R + 3.6 }, UP, FWD, 2.2, 1.8, 3, 1);
@@ -416,7 +484,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     }
     if (!lay) return SEGMENTS.stones();
     fields.push({ pads: 8, ways: lay.paths.length, z0, z1: lay.end.z0 });
-    for (const row of lay.rows) for (const p of row) box(p.x0, p.top - 1.2, p.z0, p.x1, p.top, p.z1, "plat", { plat: true, field: true });
+    for (const row of lay.rows) for (const p of row) box(p.x0, p.top - 1.2, p.z0, p.x1, p.top, p.z1, "plat", { plat: true, field: fields.length });   // field id (1-based)
     const path = lay.paths[Math.floor(rng() * lay.paths.length)].concat(lay.end);
     let curX = cx;
     for (let i = 1; i < path.length; i++) {
@@ -433,20 +501,149 @@ function generateCourse(seed, bays = CFG.BAYS) {
     wp(cx, lay.end.z0 + 4);
     z = lay.end.z1;
   };
+  // Chain (user 2026-12-03: "implemented organically ... like wall run to girder to box slide to wall
+  // run"): the crane pieces as links, three or four in a random order, never the same twice running -
+  //   wall:    run a tower face over the pit, come down onto a hung container (or the roof, last)
+  //   girders: two or three hung I-beams, staggered, then a container (or the roof)
+  //   slide:   hop onto a container with a beam hung across it, slide under, slide-jump to the next
+  // Every link ends on a container (2.44 m wide, 6.5-7.4 long: room to line up the next) or, last, the
+  // roof. One pit under the lot with a ladder up the roof's face (bail). A plan that would put the pit
+  // floor more than 7 m under the start roof is thrown away and drawn again.
+  SEGMENTS.chain = function () {
+    const save = { b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, cx, y, z };
+    for (let tries = 0; tries < 20; tries++) {
+      if (tries) { boxes.length = save.b; waypoints.length = save.w; marks.length = save.m; rigs.length = save.r; ladders.length = save.l; ({ cx, y, z } = save); }
+      const n = rng() < 0.5 ? 3 : 4, seq = [];
+      for (let i = 0; i < n; i++) { const pick = ["wall", "girders", "slide"].filter(k => k !== seq[i - 1]); seq.push(pick[Math.floor(rng() * pick.length)]); }
+      const Y = y, wid = 5.5;
+      plat(cx, y, z, 10, wid);
+      wp(cx, z + 2);
+      const r = rig(z + 8, 0, 0);
+      let cur = { x: cx, top: y, z0: z, z1: z + 10, roof: true, w: wid }, side = rng() < 0.5 ? -1 : 1;
+      const lows = [], xs = [cx], tops = [y];
+      const land = (x, top, z0, final, w = 6) => {     // the next surface: a container or the roof
+        const len = final ? 10 : range(6.5, 7.4);
+        if (final) plat(x, top, z0, len, w); else container(r, x, top, z0, len);
+        lows.push(final ? top : top - 2.6); xs.push(x); tops.push(top);
+        return { x, top, z0, z1: z0 + len, roof: final, w: final ? w : 2.44 };
+      };
+      const hopFrom = c => { wp(c.x, c.z1 - 1.3); wp(c.x, c.z1 - 0.35, "jump"); mark({ x: c.x, y: c.top, z: c.z1 - 0.35 }, UP, FWD, 0.5, Math.min(c.w, 2), 1, 1, "line"); };
+      const arrive = (t, act = null) => { if (t.roof) { wp(t.x, t.z0 + 2.5, act); wp(t.x, t.z0 + 6); } else wp(t.x, t.z0 + 1, act); };
+      const LINK = {
+        wall(final) {
+          const s = side; side = -side;
+          const wallX = cur.roof ? cur.x + s * (cur.w / 2 - 0.2) : cur.x + s * 1.32, lane = wallX - s * (CFG.HALF + 0.15);
+          const air = cur.roof ? range(8.5, 9.5) : range(7.5, 8.5), z0 = cur.z1 + air;
+          const t = final ? land(wallX - s * 3.2, cur.top - range(0.5, 0.8), z0, true, 6.5) : land(wallX - s * 1.27, cur.top - range(0.8, 1.05), z0, false);
+          box(Math.min(wallX, wallX + s * 0.8), Math.min(cur.top, t.top) - 7, cur.roof ? cur.z1 - 3 : cur.z0 + 1, Math.max(wallX, wallX + s * 0.8), cur.top + 7, t.z0 + 2, "runwall", { out: s });
+          mark({ x: wallX - s * 0.02, y: cur.top + 0.45, z: (cur.z1 + t.z0) / 2 }, [-s, 0, 0], FWD, t.z0 - cur.z1, 0.9, Math.round((t.z0 - cur.z1) / 1.2), 1);
+          xs.push(wallX);
+          if (cur.roof) { mark({ x: lane, y: cur.top, z: cur.z1 - 3.5 }, UP, FWD, 5, 1.1, 4, 1); wp(lane, cur.z1 - 4); wp(lane, cur.z1 - 0.25, "jump"); }
+          else { wp(lane, cur.z0 + 2.6); wp(lane, cur.z1 - 0.3, "jump"); }
+          wp(wallX + s * 0.6, final ? t.z0 - 0.5 : t.z0 + 0.2);   // into the wall till the landing's underfoot
+          arrive(t);
+          cur = t;
+        },
+        girders(final) {
+          const N = rng() < 0.5 ? 2 : 3;
+          let s = rng() < 0.5 ? -1 : 1, top = cur.top, zz = cur.z1, px = cur.x;
+          wp(cur.x, cur.z1 - 1.3);
+          for (let i = 0; i < N; i++) {
+            const g = range(2.2, 2.8), len = range(3.6, 4.4), bx = cur.x + s * range(0.9, 1.4), bt = top + range(-0.4, 0.35);
+            mark({ x: px, y: top, z: zz - 0.3 }, UP, FWD, 0.4, 0.9, 1, 1, "line");
+            wp(px, zz - 0.35, "jump");
+            box(bx - 0.45, bt - 0.5, zz + g, bx + 0.45, bt, zz + g + len, "beam", { plat: true });
+            box(bx - 0.08, bt - 1.1, zz + g, bx + 0.08, bt - 0.5, zz + g + len, "beam");
+            box(bx - 0.45, bt - 1.25, zz + g, bx + 0.45, bt - 1.1, zz + g + len, "beam");
+            for (const zc of [zz + g + 0.3, zz + g + len - 0.3]) for (const dx of [-0.42, 0.42]) r.cables.push({ x: bx + dx, y0: bt, y1: 0, z: zc });
+            wp(bx, zz + g + 1.1);
+            wp(bx, zz + g + len - 1.4);
+            lows.push(bt - 1.25); xs.push(bx); tops.push(bt);
+            px = bx; top = bt; zz += g + len; s = -s;
+          }
+          mark({ x: px, y: top, z: zz - 0.3 }, UP, FWD, 0.4, 0.9, 1, 1, "line");
+          wp(px, zz - 0.35, "jump");
+          const t = land(cur.x + range(-0.4, 0.4), top + range(-0.4, 0.2), zz + range(2.4, 3), final);
+          arrive(t);
+          cur = t;
+        },
+        slide(final) {
+          hopFrom(cur);
+          const A = land(cur.x + range(-0.4, 0.4), cur.top + range(-0.5, 0.3), cur.z1 + range(2.6, 3.2), false);
+          beamAcross(r, A.x - 2.2, A.x + 2.2, A.top + 1.2, A.z0 + 3.6);
+          mark({ x: A.x, y: A.top, z: A.z0 + 2.4 }, UP, FWD, 1.6, 1.4, 2, 1);
+          mark({ x: A.x, y: A.top, z: A.z1 - 0.35 }, UP, FWD, 0.5, 2, 1, 1, "line");
+          wp(A.x, A.z0 + 1.6);
+          wp(A.x, A.z0 + 2.1, "slide");
+          wp(A.x, A.z1 - 0.3, "jump");
+          const t = final ? land(A.x, A.top + range(-0.6, 0.1), A.z1 + range(3, 3.5), true)
+            : land(A.x + (rng() < 0.5 ? -1 : 1) * range(0.5, 1.1), A.top + range(-0.5, 0.2), A.z1 + range(3, 3.5), false);
+          arrive(t, "stand");
+          cur = t;
+        },
+      };
+      seq.forEach((k, i) => LINK[k](i === n - 1));
+      const floor = Math.min(...lows) - 2.1;
+      if (Y - floor > 7) continue;
+      // The crane over it all; cables hung from the bridge height.
+      r.top = Math.max(...tops) + range(10, 12); r.z1 = cur.z0 + 2;
+      r.x0 = Math.min(...xs) - 12; r.x1 = Math.max(...xs) + 12;
+      for (const c of r.cables) if (!c.y1) c.y1 = r.top;
+      bail(Math.min(...xs) - 1.5, Math.max(...xs) + 1.5, save.z + 10, cur.z0, floor, { x: cur.x, w: cur.w, z: cur.z0, top: cur.top });
+      cx = cur.x; y = cur.top; z = cur.z1;
+      return;
+    }
+    ({ cx, y, z } = save);
+    boxes.length = save.b; waypoints.length = save.w; marks.length = save.m; rigs.length = save.r; ladders.length = save.l;
+    SEGMENTS.girders();
+  };
   Object.defineProperty(SEGMENTS, "tower", { value: tower, enumerable: false });   // picked through steps only
   const kinds = Object.keys(SEGMENTS);
+  // Kick walls (user 2026-12-04: "a lot more random walls that we can wall run boost ... the three steps up
+  // can have a wall somewhere"): optional tower faces along the outer edge of the plain sections. Never
+  // needed - the route ignores them - but a wall-run beside a section keeps your speed past it, and a kick
+  // off one is a second jump (steps: kick up onto the top step). Not beside bars (you'd run into the bar)
+  // or the sections that already have walls and pits.
+  const KICKABLE = ["gap", "climb", "steps", "stones", "drop", "fork", "field"];
+  const krng = mulberry(seed ^ 0x6b1c4a11), kr = (a, b) => a + krng() * (b - a);   // own stream: the rest of the course is as before
+  const kickwall = (kind, b0, zA, zB) => {
+    if (!KICKABLE.includes(kind) || krng() > CFG.KICKWALL_P) return;
+    const own = boxes.slice(b0).filter(b => b.kind === "plat");
+    if (!own.length) return;
+    const side = krng() < 0.5 ? -1 : 1;
+    const edge = side > 0 ? Math.max(...own.map(b => b.max[0])) : Math.min(...own.map(b => b.min[0]));
+    const z0 = zA + kr(1.5, 4), z1 = zB - kr(1.5, 3);   // clear of what comes next (a bay's range floor starts 1 m early)
+    if (z1 - z0 < 6) return;
+    const tops = own.map(b => b.max[1]), lo = Math.min(...tops), hi = Math.max(...tops);
+    const x0 = side > 0 ? edge : edge - 0.8, x1 = side > 0 ? edge + 0.8 : edge;
+    if (boxes.slice(legB).some(b => x0 < b.max[0] + 0.3 && x1 > b.min[0] - 0.3 && z0 < b.max[2] && z1 > b.min[2] && !own.includes(b))) return;
+    box(x0, lo - 5, z0, x1, hi + kr(3.5, 5), z1, "runwall", { out: side, kick: true });
+    // Chevrons along it at the height you'd catch it (from the first deck), smaller than a must-run wall's.
+    const yr = boxes[b0].max[1] + 0.45, mz0 = Math.max(z0, boxes[b0].min[2]), mz1 = Math.min(z1, boxes[b0].max[2] + 4);
+    if (mz1 - mz0 > 2) mark({ x: edge - side * 0.02, y: yr, z: (mz0 + mz1) / 2 }, [-side, 0, 0], FWD, mz1 - mz0, 0.6, Math.round((mz1 - mz0) / 1.6), 1);
+  };
 
+  const trng = mulberry(seed ^ 0x7e2a9d03);           // turns: own stream, so each leg's layout is the same either way
+  let legB = 0;
+  const s0 = opts.firstSide || (trng() < 0.5 ? 1 : -1);   // which side bay 1's range is on (then they alternate): so the first turn goes either way
+  const legs = [];
+  const snap = () => ({ b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, p: positions.length });
+  let start = { b: 0, w: 0, m: 0, r: 0, l: 0, p: 0 }, q = 0, O = { x: 0, z: 0 };   // leg 0 takes the start pad too
   for (let p = 0; p < bays; p++) {
+    if (p > 0) { start = snap(); cx = 0; z = 0; }      // a new leg: local origin at the entry edge, heading +z
+    legB = start.b;
     // Five obstacles before each bay, never the same one twice running.
     let last = null;
     for (let k = 0; k < 5; k++) {
       const pick = kinds.filter(x => x !== last);
       last = pick[Math.floor(rng() * pick.length)];
       seg = last;
+      const b0 = boxes.length, zA = z;
       SEGMENTS[last]();
+      kickwall(last, b0, zA, z);
     }
 
-    const s = p % 2 ? -1 : 1;                   // which side the range is on (+x or -x)
+    const s = p % 2 ? -s0 : s0;                 // which side the range is on (local +x or -x)
     const len = 16, wid = 14, z0 = z;
     plat(cx, y, z0, len, wid);
     const bx = cx + s * 4, bz = z0 + 8;
@@ -456,7 +653,7 @@ function generateCourse(seed, bays = CFG.BAYS) {
     // The range (bay.js): plates at near / mid / far, and cover - a barricade to lean round, a port to
     // crouch for - checked for sight lines from the box. Then the range floor out to the far steel, and
     // a berm behind it.
-    const lay = layBay(rng, p, { y, s, box: shootBox, boxes: boxes.slice() });
+    const lay = layBay(rng, p, { y, s, box: shootBox, boxes: boxes.slice(legB) });
     for (const c of lay.covers) boxes.push(c);
     const edge = cx + s * wid / 2;
     const far = bx + s * (lay.far + 3);
@@ -464,11 +661,95 @@ function generateCourse(seed, bays = CFG.BAYS) {
     box(Math.min(far, far + s * 2), y, z0 - 2, Math.max(far, far + s * 2), y + 6.5, z0 + len + 2, "berm");
     const plates = lay.plates;
     const sign = { x: far - s * 0.2, y: y + 4.4, z: bz, w: 12, h: 2.1, nx: -s };
-    positions.push({ index: p, side: s, layout: lay.kind, box: shootBox, table, plates, sign, platform: { z0, z1: z0 + len, cx, y } });
+    positions.push({ index: p, side: s, layout: lay.kind, box: shootBox, table, plates, sign, platform: { z0, z1: z0 + len, cx, y },
+      tree: { x: cx - s * 6.1, z: z0 + 1.3 } });
     wp(cx, z0 + 4);
     wp(bx, bz, "box", { bay: p });
-    wp(cx, z0 + len - 1);
+    // Out of the bay: straight on, or a turn away from the range (never one that would head back down the course).
+    const want = opts.turns ? !!opts.turns[p] : p < bays - 1 && trng() < CFG.TURN_P;
+    const turn = want && p < bays - 1 && qcs(q - s)[0] >= 0;
+    const leg = { start, q, O, X: { q, ox: O.x, oz: O.z }, end: null, len: z0 + len, turn };
+    if (turn) {
+      wp(cx - s * (wid / 2 - 1.2), bz, null, { dl: { x: -s, z: 0 } });
+      const e = xfPt(cx - s * wid / 2, bz, leg.X);
+      q -= s; O = { x: e.x, z: e.z };
+    } else {
+      wp(cx, z0 + len - 1);
+      const e = xfPt(cx, z0 + len, leg.X);
+      O = { x: e.x, z: e.z };
+    }
+    leg.end = snap();
+    legs.push(leg);
     z += len;
   }
-  return dressCity({ seed, boxes, waypoints, positions, marks, fields, rigs, spawn, length: z });   // city.js: buildings, roofs, skyline
+  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, spawn, legs });
+}
+
+// Dress each leg as city in its own frame (one street level for the whole course), then turn and move it into
+// place, then drop any dressing that one leg put on top of another.
+const SNAP = { boxes: "b", waypoints: "w", marks: "m", rigs: "r", ladders: "l", positions: "p" };
+function placeLegs(C) {
+  const ground = C.boxes.filter(b => b.kind === "plat" || b.kind === "range");
+  const street = Math.min(...ground.map(b => b.max[1])) - 40;
+  const out = { boxes: [], waypoints: [], positions: [], marks: [], rigs: [], ladders: [], deco: [] };
+  const owner = new Map(), wpLeg = new Map();         // dressing / waypoint -> leg index (for the clean-up)
+  C.legs.forEach((L, li) => {
+    const sl = k => C[k].slice(L.start[SNAP[k]], L.end[SNAP[k]]);
+    const sub = { seed: C.seed + li * 7919, boxes: sl("boxes"), waypoints: sl("waypoints"), positions: sl("positions"), rigs: sl("rigs"),
+      spawn: li === 0 ? C.spawn : { x: 0, z: -4 }, length: L.len, streetY: street };
+    const own = sub.boxes.length;
+    dressCity(sub);
+    const X = L.X, heading = xfVec(0, 1, X);
+    sub.boxes.forEach((b, bi) => {
+      const a = xfAABB(b.min, b.max, X); b.min = a.min; b.max = a.max;
+      b.dir = heading;
+      if (b.out) { b.outV = xfVec(b.out, 0, X); delete b.out; }
+      if (b.vis) {
+        const v = xfAABB(b.vis.min, b.vis.max, X); b.vis.min = v.min; b.vis.max = v.max;
+        const t = b.vis.tag;
+        if (t) b.vis.tag = { text: t.text, y: t.y, c: xfPt(t.face, (t.z0 + t.z1) / 2, X), n: xfVec(t.nx, 0, X), len: t.z1 - t.z0 };
+      }
+      out.boxes.push(b);
+      if (bi >= own) owner.set(b, li);
+      b.leg = li;
+    });
+    for (const d of sub.deco) {
+      if (d.type === "street") continue;
+      if (d.bill) d.bill = { ...d.bill, c: xfPt(d.bill.face, (d.min[2] + d.max[2]) / 2, X), n: xfVec(d.bill.nx, 0, X), len: d.max[2] - d.min[2] };
+      const a = xfAABB(d.min, d.max, X); d.min = a.min; d.max = a.max;
+      out.deco.push(d); owner.set(d, li);
+    }
+    for (const w of sub.waypoints) { const p = xfPt(w.x, w.z, X); w.x = p.x; w.z = p.z; w.d = w.dl ? xfVec(w.dl.x, w.dl.z, X) : heading; delete w.dl; wpLeg.set(w, li); out.waypoints.push(w); }
+    for (const m of sl("marks")) {
+      const c = xfPt(m.c.x, m.c.z, X), n = xfVec(m.n[0], m.n[2], X), u = xfVec(m.u[0], m.u[2], X);
+      m.c = { x: c.x, y: m.c.y, z: c.z }; m.n = [n.x, m.n[1], n.z]; m.u = [u.x, m.u[1], u.z];
+      out.marks.push(m);
+    }
+    for (const l of sl("ladders")) { const p = xfPt(l.x, l.z, X); l.x = p.x; l.z = p.z; l.d = heading; out.ladders.push(l); }
+    for (const r of sub.rigs) { r.xf = X; out.rigs.push(r); }   // drawn in their own frame (render.js / xmas.js apply r.xf)
+    for (const p of sub.positions) {
+      const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; };
+      mv(p.box); mv(p.table); mv(p.tree);
+      for (const pl of p.plates) { mv(pl); const n = xfVec(pl.nx, 0, X); pl.nx = n.x; pl.nz = n.z; }
+      mv(p.sign); { const n = xfVec(p.sign.nx, 0, X); p.sign.nx = n.x; p.sign.nz = n.z; }
+      p.face = xfVec(p.side, 0, X);
+      p.leg = li;
+      out.positions.push(p);
+    }
+  });
+  // Clean-up: dressing (skyline, roof slabs, props, posts) one leg put where another leg's course is.
+  const course = out.boxes.filter(b => !owner.has(b));
+  const legOf = new Map(); C.legs.forEach((L, li) => C.boxes.slice(L.start.b, L.end.b).forEach(b => legOf.set(b, li)));
+  const hits = (o, li, m) => course.some(b => legOf.get(b) !== li && o.min[0] < b.max[0] + m && o.max[0] > b.min[0] - m && o.min[2] < b.max[2] + m && o.max[2] > b.min[2] - m)
+    || out.waypoints.some(w => wpLeg.get(w) !== li && o.min[0] - m < w.x && o.max[0] + m > w.x && o.min[2] - m < w.z && o.max[2] + m > w.z);
+  out.boxes = out.boxes.filter(b => !owner.has(b) || !hits(b, owner.get(b), 1.5));
+  out.deco = out.deco.filter(d => d.type === "body" || !hits(d, owner.get(d), 3));
+  // One street under the lot.
+  const xs = out.boxes.flatMap(b => [b.min[0], b.max[0]]), zs = out.boxes.flatMap(b => [b.min[2], b.max[2]]);
+  out.deco.push({ type: "street", y: street, min: [Math.min(...xs) - 300, street, Math.min(...zs) - 300], max: [Math.max(...xs) + 300, street, Math.max(...zs) + 300] });
+  out.boxes.ladders = out.ladders;   // physics reads them from here (stepPlayer gets the boxes)
+  const last = C.legs[C.legs.length - 1];
+  return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs,
+    ladders: out.ladders, spawn: C.spawn, deco: out.deco, street, legs: C.legs.map(L => ({ q: L.q, O: L.O, turn: L.turn })),
+    length: C.legs.reduce((a, L) => a + L.len, 0) };
 }

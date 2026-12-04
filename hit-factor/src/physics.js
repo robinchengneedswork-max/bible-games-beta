@@ -5,12 +5,16 @@
 // view. Crouch at speed = a slide with a one-off boost; jump out of it and you keep the speed. Hold
 // forward into a ledge in the air (or a low wall at a run) and you mantle onto it.
 //
-// input: { fwd, right (-1..1), jump (held), jumpPressed, slide (held), yaw }
+// input: { fwd, right (-1..1), jump (held), jumpPressed, slide (held), use (pressed: grab a ladder), yaw }
+//
+// Ladders (boxes.ladders, from world.js) are the slow way round a hard section (user 2026-12-03: "a
+// secondary and less good pass condition"): fall into the section's pit, walk to the ladder on the far
+// face, E / click to grab, W to climb, over the top. Jump lets go.
 
 function createPlayer(spawn) {
   return { pos: { x: spawn.x, y: spawn.y, z: spawn.z }, vel: { x: 0, y: 0, z: 0 }, yaw: spawn.yaw || 0, pitch: 0,
-    h: CFG.STAND_H, onGround: false, sliding: false, crouched: false, slideCd: 0, coyote: 0, jumpBuf: 0, wall: null, lastWall: null,
-    mantle: null, lastPlat: null, landed: 0, events: [] };
+    h: CFG.STAND_H, onGround: false, sliding: false, crouched: false, slideCd: 0, coyote: 0, jumpBuf: 0, wall: null, lastWall: null, climb: null, bump: null, turnTo: null,
+    mantle: null, ladder: null, rung: 0, lastPlat: null, landed: 0, events: [] };
 }
 
 const forwardOf = yaw => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
@@ -64,6 +68,18 @@ function stepPlayer(pl, input, boxes, dt) {
     return;
   }
 
+  // On a ladder: up and down it, nothing else. Off the top = a mantle onto the roof.
+  if (pl.ladder) { climbLadder(pl, input, dt); return; }
+  if (input.use) {
+    const L = ladderInReach(pl, boxes.ladders);
+    if (L) {
+      pl.ladder = L; pl.wall = null; pl.sliding = false; pl.onGround = false; pl.rung = 0;
+      pl.vel = { x: 0, y: 0, z: 0 };
+      pl.events.push("ladder");
+      return;
+    }
+  }
+
   const f = forwardOf(pl.yaw), r = rightOf(pl.yaw);
   let wx = f.x * input.fwd + r.x * input.right, wz = f.z * input.fwd + r.z * input.right;
   const wl = Math.hypot(wx, wz);
@@ -100,9 +116,44 @@ function stepPlayer(pl, input, boxes, dt) {
     }
   }
 
+  // Wall climb (user 2026-12-04, from Mirror's Edge: "run up to a wall with enough momentum and kick up a
+  // couple steps off of it"): in the air, holding W, you hit a wall face-on at speed - you run up it,
+  // higher the faster you came in (WALLCLIMB_V for up to WALLCLIMB_TIME), then the mantle above takes any
+  // ledge that comes into reach. Jump mid-climb = kick off it backwards and turn round (the switchback).
+  // Only out of a jump off the ground (pl.climbOk): not mid-wall-run or after a kick, so the chimney
+  // still needs its zigzag. Once per wall until you touch the ground, like a wall-run.
+  if (pl.onGround) pl.climb = null;
+  if (pl.wall) pl.climbOk = false;
+  const bump = pl.bump; pl.bump = null;
+  if (!pl.climb && pl.climbOk && !pl.wall && !pl.onGround && bump && input.fwd > 0 && bump.box !== pl.lastWall && pl.coyote <= 0 && bump.sp > CFG.WALLCLIMB_MIN && pl.vel.y > -CFG.WALLCLIMB_FALL) {   // falling fast = too late, you slide down it
+    const facing = -(f.x * bump.n.x + f.z * bump.n.z), tall = bump.box.max[1] > pl.pos.y + CFG.STAND_H + 0.3;
+    if (facing > CFG.WALLCLIMB_FACING && tall) {
+      const k = Math.min(1, (bump.sp - CFG.WALLCLIMB_MIN) / (CFG.RUN - CFG.WALLCLIMB_MIN));
+      pl.climb = { n: bump.n, box: bump.box, t: 0, dur: CFG.WALLCLIMB_TIME * (0.45 + 0.55 * k) };
+      pl.wall = null; pl.sliding = false; pl.climbOk = false;
+      pl.events.push("wallclimb");
+    }
+  }
+  if (pl.climb) {
+    const c = pl.climb, n = c.n;
+    c.t += dt;
+    if (pl.jumpBuf > 0) {                        // kick off backwards: away from the wall, a full jump up, turned round
+      pl.vel = { x: n.x * CFG.CLIMBKICK_OUT, y: CFG.JUMP_V, z: n.z * CFG.CLIMBKICK_OUT };
+      pl.jumpBuf = 0; pl.lastWall = c.box; pl.climb = null;
+      pl.turnTo = Math.atan2(-n.x, -n.z);         // the yaw that looks along n (main.js turns you, quickly)
+      pl.events.push("climbkick");
+    } else if (c.t > c.dur || input.fwd <= 0 || !wallContact(pl, boxes)) {
+      pl.lastWall = c.box; pl.climb = null;       // ran out (or let go): you drop, and can still mantle a ledge in reach
+    } else {
+      pl.vel.x = -n.x * 0.6; pl.vel.z = -n.z * 0.6;   // pressed into it
+      pl.vel.y = Math.max(pl.vel.y, CFG.WALLCLIMB_V);
+    }
+  }
+
   // Wall-run: in the air, holding forward, moving fast along a wall you're touching. Lift, then a slow
   // sag; it ends after WALLRUN_TIME, off the end of the wall, or on letting go of W. Jump kicks you off.
-  // The same wall can't be run twice without touching the ground.
+  // The same wall takes you again in the air only if you come back into it hard (WALL_RECATCH): kick off,
+  // swing out, slam back. Just hanging on after the run times out does nothing.
   if (pl.onGround) { pl.lastWall = null; pl.wall = null; }   // landing ends a wall-run (it used to stay on, pinning you along the wall)
   if (!pl.onGround) {
     const c = wallContact(pl, boxes);
@@ -110,7 +161,7 @@ function stepPlayer(pl, input, boxes, dt) {
       pl.wall.t += dt;
       const same = c && c.n.x === pl.wall.n.x && c.n.z === pl.wall.n.z;
       if (!same || pl.wall.t > CFG.WALLRUN_TIME || input.fwd <= 0) { pl.lastWall = pl.wall.box; pl.wall = null; }
-    } else if (c && input.fwd > 0 && c.box !== pl.lastWall && pl.coyote <= 0) {   // properly airborne, not off a seam
+    } else if (c && !pl.climb && input.fwd > 0 && (c.box !== pl.lastWall || (bump && bump.box === c.box && bump.into >= CFG.WALL_RECATCH)) && pl.coyote <= 0) {   // properly airborne, not off a seam
       const into = pl.vel.x * c.n.x + pl.vel.z * c.n.z;
       const along = Math.hypot(pl.vel.x - c.n.x * into, pl.vel.z - c.n.z * into);
       if (along > CFG.WALLRUN_MIN) {
@@ -124,11 +175,15 @@ function stepPlayer(pl, input, boxes, dt) {
   if (pl.wall) {
     const n = pl.wall.n;
     if (pl.jumpBuf > 0) {
+      // a shove along the wall (momentum: the kick is where Titanfall's speed comes from)
+      { const i0 = pl.vel.x * n.x + pl.vel.z * n.z, ax = pl.vel.x - n.x * i0, az = pl.vel.z - n.z * i0, al = Math.hypot(ax, az);
+        if (al > 0.5) { const k = Math.min(al + CFG.WALLJUMP_ALONG, Math.max(al, CFG.SPEED_CAP - 1)) / al; pl.vel.x = ax * k + n.x * i0; pl.vel.z = az * k + n.z * i0; } }
       pl.vel.x += n.x * CFG.WALLJUMP_OUT; pl.vel.z += n.z * CFG.WALLJUMP_OUT;
       pl.vel.y = CFG.JUMP_V;
       pl.jumpBuf = 0;
       pl.lastWall = pl.wall.box;
       pl.wall = null;
+      pl.climbOk = false;
       pl.events.push("walljump");
     } else {
       // Along the wall only, pulled up toward wall-run speed, pressed lightly into it to keep contact.
@@ -149,6 +204,7 @@ function stepPlayer(pl, input, boxes, dt) {
     pl.jumpBuf = 0;
     pl.sliding = false;
     pl.h = input.slide ? CFG.LOW_H : CFG.STAND_H;
+    pl.climbOk = true;
     pl.events.push("jump");
   }
 
@@ -179,11 +235,58 @@ function stepPlayer(pl, input, boxes, dt) {
     }
   }
 
-  pl.vel.y -= (pl.wall && pl.vel.y <= 0 ? CFG.WALL_GRAVITY : CFG.GRAVITY) * dt;   // on a wall: rise as normal, sink slowly
-  const wasGround = pl.onGround;
+  if (!pl.climb) pl.vel.y -= (pl.wall && pl.vel.y <= 0 ? CFG.WALL_GRAVITY : CFG.GRAVITY) * dt;   // on a wall: rise as normal, sink slowly
+  const wasGround = pl.onGround, fallV = pl.vel.y;
   move(pl, boxes, dt);
+  // Landing in a slide (crouch held) off a drop: the fall turns into forward speed.
+  if (!wasGround && pl.onGround && input.slide && fallV < -CFG.DROP_SLIDE_MIN) {
+    const sp = Math.hypot(pl.vel.x, pl.vel.z);
+    if (sp > CFG.SLIDE_MIN) {
+      const k = Math.min(sp + (-fallV - CFG.DROP_SLIDE_MIN) * CFG.DROP_SLIDE_K, Math.max(sp, CFG.SPEED_CAP)) / sp;
+      pl.vel.x *= k; pl.vel.z *= k;
+      pl.sliding = true;
+      pl.events.push("dropslide");
+    }
+  }
+  { const sp = Math.hypot(pl.vel.x, pl.vel.z); if (sp > CFG.SPEED_CAP) { pl.vel.x *= CFG.SPEED_CAP / sp; pl.vel.z *= CFG.SPEED_CAP / sp; } }
   if (wasGround && !pl.onGround && pl.vel.y <= 0) pl.coyote = CFG.COYOTE;
   if (!wasGround && pl.onGround) pl.events.push("land");
+}
+
+// Ladders: L = { x, z (the face), y0 (foot), y1 (top), w, d (the way you face to climb it: the course's heading there) }.
+const ladderDir = L => L.d || { x: 0, z: 1 };
+function ladderInReach(pl, ladders) {
+  for (const L of ladders || []) {
+    const n = ladderDir(L), d = (L.x - pl.pos.x) * n.x + (L.z - pl.pos.z) * n.z, lat = (pl.pos.x - L.x) * n.z - (pl.pos.z - L.z) * n.x;
+    if (Math.abs(lat) < L.w / 2 + 0.45 && d > 0 && d < CFG.HALF + CFG.LADDER_REACH && pl.pos.y > L.y0 - 0.5 && pl.pos.y < L.y1 - 1.2) return L;
+  }
+  return null;
+}
+function climbLadder(pl, input, dt) {
+  const L = pl.ladder;
+  pl.h = CFG.STAND_H; pl.crouched = false; pl.onGround = false;
+  const n = ladderDir(L), lat = (pl.pos.x - L.x) * n.z - (pl.pos.z - L.z) * n.x, k = lat * (1 - Math.min(1, dt * 12));   // ease onto its middle
+  pl.pos.x = L.x - n.x * (CFG.HALF + 0.02) + n.z * k;
+  pl.pos.z = L.z - n.z * (CFG.HALF + 0.02) - n.x * k;
+  if (pl.jumpBuf > 0) {                         // let go: a hop back off it
+    pl.jumpBuf = 0; pl.ladder = null;
+    pl.vel = { x: -n.x * 3, y: 4, z: -n.z * 3 };
+    pl.events.push("jump");
+    return;
+  }
+  const vy = input.fwd * CFG.CLIMB_SPEED;
+  pl.vel = { x: 0, y: vy, z: 0 };
+  const y0 = pl.pos.y;
+  pl.pos.y = Math.max(L.y0, pl.pos.y + vy * dt);
+  pl.rung += Math.abs(pl.pos.y - y0);
+  if (pl.rung > 0.4) { pl.rung = 0; pl.events.push("rung"); }
+  if (input.fwd < 0 && pl.pos.y <= L.y0 + 1e-3) { pl.ladder = null; pl.onGround = true; pl.vel.y = 0; return; }   // stepped off the bottom
+  if (pl.pos.y >= L.y1 - 1.1) {                 // hands on the top: over it
+    pl.ladder = null;
+    pl.mantle = { from: { ...pl.pos }, to: { x: L.x + n.x * (CFG.HALF + 0.45), y: L.y1 + 0.001, z: L.z + n.z * (CFG.HALF + 0.45) }, t: 0, dur: 0.4, speed: 3 };
+    pl.vel = { x: 0, y: 0, z: 0 };
+    pl.events.push("mantle");
+  }
 }
 
 // Quake's PM_Accelerate: gain accel x wishSpeed per second along the wish direction, until the speed
@@ -197,6 +300,7 @@ function accelerate(pl, wx, wz, wishSpeed, accel, dt, cap = wishSpeed) {
 
 // One axis at a time. Sideways bumps into anything low enough are stepped up; the rest stop you.
 function move(pl, boxes, dt) {
+  const hs0 = Math.hypot(pl.vel.x, pl.vel.z);
   for (const ax of ["x", "z"]) {
     const d = pl.vel[ax] * dt;
     if (!d) continue;
@@ -210,7 +314,9 @@ function move(pl, boxes, dt) {
       }
       const i = ax === "x" ? 0 : 2;
       pl.pos[ax] = d > 0 ? b.min[i] - CFG.HALF - 1e-3 : b.max[i] + CFG.HALF + 1e-3;
+      const vin = pl.vel[ax];
       pl.vel[ax] = 0;
+      pl.bump = { n: ax === "x" ? { x: -Math.sign(d), z: 0 } : { x: 0, z: -Math.sign(d) }, sp: hs0, into: Math.abs(vin), box: b };   // for a wall climb / re-catch next tick
     }
   }
   pl.onGround = false;
@@ -259,12 +365,16 @@ function leanAllowed(pl, right, want, boxes) {
 // Back onto the last platform stood on, facing down the course.
 function respawn(pl, fallback) {
   const b = pl.lastPlat;
-  const p = b ? { x: (b.min[0] + b.max[0]) / 2, y: b.max[1], z: Math.min(b.max[2] - 1, b.min[2] + 2) } : fallback;
+  // 2 m in from the edge you came on by (the platform's dir is its leg's heading), across the middle.
+  const d = b && (b.dir || { x: 0, z: 1 });
+  const p = !b ? fallback : d.z ? { x: (b.min[0] + b.max[0]) / 2, y: b.max[1], z: d.z > 0 ? Math.min(b.max[2] - 1, b.min[2] + 2) : Math.max(b.min[2] + 1, b.max[2] - 2) }
+    : { x: d.x > 0 ? Math.min(b.max[0] - 1, b.min[0] + 2) : Math.max(b.min[0] + 1, b.max[0] - 2), y: b.max[1], z: (b.min[2] + b.max[2]) / 2 };
   pl.pos = { x: p.x, y: p.y, z: p.z };
   pl.vel = { x: 0, y: 0, z: 0 };
   pl.sliding = false;
   pl.mantle = null;
   pl.wall = null;
+  pl.ladder = null;
   pl.events.push("respawn");
 }
 

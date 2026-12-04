@@ -16,12 +16,23 @@
 //     "street" - the ground far below.
 //   And wall-run walls get b.vis: drawn as the face of a tall tower (the collision box is unchanged).
 
+// The city (user 2026-12-03: "dystopia future ... a city that's very worldly ... make a lot of money, corporation. But
+// then they might have graffiti, which is verses against it"). Billboards sell the world: [line 1, line 2, the brand]
+// (fictional brands). Each one has a verse sprayed across it that answers it: tag = [words, ref], verbatim ESV.
 const CITY_BILLS = [
-  ["A city set on a hill", "cannot be hidden", "MATTHEW 5:14"],
-  ["Unless the LORD", "builds the house", "PSALM 127:1"],
-  ["Seek the welfare", "of the city", "JEREMIAH 29:7"],
-  ["The holy city,", "new Jerusalem", "REVELATION 21:2"],
-  ["Here we have no", "lasting city", "HEBREWS 13:14"],
+  { lines: ["You can", "have it all", "MAMMON & CO."], tag: ["You cannot serve God and money", "MT 6:24"] },
+  { lines: ["Gain the", "whole world", "ZENITH HOLDINGS"], tag: ["What does it profit a man to gain the whole world", "MK 8:36"] },
+  { lines: ["You are what", "you own", "LUXE//"], tag: ["Be on your guard against all covetousness", "LK 12:15"] },
+  { lines: ["Build", "bigger barns", "AURUM STORAGE"], tag: ["Fool! This night your soul is required", "LK 12:20"] },
+  { lines: ["Live forever*", "*subscription", "NOVA LIFE"], tag: ["The world is passing away", "1 JN 2:17"] },
+  { lines: ["Tomorrow is", "guaranteed", "TOMORROW INC."], tag: ["You do not know what tomorrow will bring", "JAS 4:14"] },
+  { lines: ["Luxury living,", "forever", "BABYLON TOWERS"], tag: ["Fallen, fallen is Babylon the great!", "REV 18:2"] },
+  { lines: ["Be like", "everyone", "CONFORM"], tag: ["Do not be conformed to this world", "ROM 12:2"] },
+];
+// Verses sprayed big on the wall-run towers (you read them running past).
+const CITY_TAGS = [
+  ["Treasures in heaven", "MT 6:20"], ["Vanity of vanities", "ECC 1:2"], ["Love of money is a root of all kinds of evils", "1 TIM 6:10"],
+  ["Seek first the kingdom of God", "MT 6:33"], ["Here we have no lasting city", "HEB 13:14"], ["Do not lay up for yourselves treasures on earth", "MT 6:19"],
 ];
 
 function dressCity(course) {
@@ -30,7 +41,7 @@ function dressCity(course) {
   const boxes = course.boxes, deco = [];
   const decks = boxes.filter(b => b.kind === "plat");
   const ground = boxes.filter(b => b.kind === "plat" || b.kind === "range");
-  const STREET = Math.min(...ground.map(b => b.max[1])) - 40;
+  const STREET = course.streetY != null ? course.streetY : Math.min(...ground.map(b => b.max[1])) - 40;   // world.js passes one level for every leg
   const PAD = CFG.HALF + 0.45;
 
   // The route: spawn then every waypoint, sampled every 25 cm.
@@ -79,6 +90,8 @@ function dressCity(course) {
     deco.push({ type: "body", min: [x0, STREET, d.min[2]], max: [x1, roofY, d.max[2]] });
     fps.push([x0, d.min[2], x1, d.max[2]]);
   }
+  // The pits under the hard sections (world.js bail) are the roofs of lower buildings.
+  for (const b of boxes.filter(b => b.kind === "pit")) deco.push({ type: "body", min: [b.min[0], STREET, b.min[2]], max: [b.max[0], b.min[1], b.max[2]] });
   // The bays' range floors stand on buildings too.
   for (const r of boxes.filter(b => b.kind === "range")) deco.push({ type: "body", min: [r.min[0], STREET, r.min[2]], max: [r.max[0], r.min[1], r.max[2]] });
 
@@ -92,12 +105,16 @@ function dressCity(course) {
       boxes.push({ min: [lx0, foot, zc - 0.18], max: [lx1, b.max[1] + 0.25, zc + 0.18], kind: "post" });
     }
   }
+  let tags = 0;
   for (const b of boxes.filter(b => b.kind === "runwall")) {
     // The wall is the face of a tower: same inner face, 9 m deep away from the route, street to sky.
     const zc = (b.min[2] + b.max[2]) / 2, near = route.reduce((m, p) => (Math.abs(p.z - zc) < Math.abs(m.z - zc) ? p : m), route[0]);
-    const out = b.out || ((b.min[0] + b.max[0]) / 2 > near.x ? 1 : -1);
+    const out = b.out = b.out || ((b.min[0] + b.max[0]) / 2 > near.x ? 1 : -1);   // kept: world.js turns it into outV
     const x0 = out > 0 ? b.min[0] : b.max[0] - 9, x1 = out > 0 ? b.min[0] + 9 : b.max[0];
     b.vis = { min: [x0, STREET, b.min[2]], max: [x1, b.max[1] + R(14, 34), b.max[2]], neon: rng() < 0.5 };
+    // A verse sprayed on the tower face, above the run (never over the red marks on the wall itself).
+    if (rng() < 0.75) b.vis.tag = { text: CITY_TAGS[(course.seed + tags++) % CITY_TAGS.length], face: out > 0 ? b.min[0] : b.max[0], nx: -out,
+                                     y: b.max[1] + 2.2, z0: b.min[2], z1: b.max[2] };
     fps.push([x0, b.min[2], x1, b.max[2]]);
   }
 
@@ -127,7 +144,7 @@ function dressCity(course) {
       if (rng() < 0.22) t.mast = R(4, 12);
       // Billboards on mid towers you can see: facing the course, well above the street.
       if (row === rows[1] && top > c.y + 12 && bills < 6 && rng() < 0.45) {
-        t.bill = { lines: CITY_BILLS[(course.seed + bills) % CITY_BILLS.length], y: c.y + R(5, 9), face: side > 0 ? x0 : x1, nx: -side };
+        t.bill = { ...CITY_BILLS[(course.seed + bills) % CITY_BILLS.length], y: c.y + R(5, 9), face: side > 0 ? x0 : x1, nx: -side };
         bills++;
       }
       deco.push(t);

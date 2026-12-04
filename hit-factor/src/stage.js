@@ -24,10 +24,19 @@ function createStage(course, content, seed = 1, opts = {}) {
 const currentBay = st => st.course.positions[st.bay];
 const nextDrill = st => st.content.drills[st.drillN++ % st.content.drills.length];
 
-// A bay's plate indices left to right as seen from the shooting box. Facing +x (side 1) your right is +z;
-// facing -x it's -z.
+// A bay's plate indices left to right as seen from the shooting box (bay.face: box -> range; your right is
+// (-face.z, face.x), e.g. facing +x your right is +z).
 function platesLeftToRight(bay) {
-  return bay.plates.map((p, i) => i).sort((a, b) => (bay.plates[a].z - bay.plates[b].z) * bay.side);
+  const f = bay.face || { x: bay.side, z: 0 }, r = { x: -f.z, z: f.x };
+  return bay.plates.map((p, i) => i).sort((a, b) => (bay.plates[a].x - bay.plates[b].x) * r.x + (bay.plates[a].z - bay.plates[b].z) * r.z);
+}
+// Where a ray crosses a plate's plane: { t, y, lat (along the face, from its centre) }, or null if it runs along it.
+function plateCross(p, o, d) {
+  const nx = p.nx, nz = p.nz || 0, den = d.x * nx + d.z * nz;
+  if (Math.abs(den) < 1e-9) return null;
+  const t = ((p.x - o.x) * nx + (p.z - o.z) * nz) / den;
+  const hx = o.x + d.x * t, hz = o.z + d.z * t;
+  return { t, y: o.y + d.y * t, lat: (hx - p.x) * -nz + (hz - p.z) * nx };
 }
 
 // The stage brief for a bay (user 2026-12-01: "see ahead of time the 3 questions, and where the answers
@@ -122,11 +131,9 @@ function stageRay(st, o, d) {
   }
   const bay = st.course.positions[st.bay];
   if (bay && !st.done) bay.plates.forEach((p, i) => {
-    if (Math.abs(d.x) < 1e-9) return;
-    const t = (p.x - o.x) / d.x;
-    if (t <= 0 || t >= best.t) return;
-    const y = o.y + d.y * t, z = o.z + d.z * t;
-    if (Math.abs(y - p.y) <= p.h / 2 && Math.abs(z - p.z) <= p.w / 2) best = { t, what: "plate", plate: i };
+    const c = plateCross(p, o, d);
+    if (!c || c.t <= 0 || c.t >= best.t) return;
+    if (Math.abs(c.y - p.y) <= p.h / 2 && Math.abs(c.lat) <= p.w / 2) best = { t: c.t, what: "plate", plate: i };
   });
   if (best.what !== "none") best.point = { x: o.x + d.x * best.t, y: o.y + d.y * best.t, z: o.z + d.z * best.t };
   return best;
@@ -140,13 +147,13 @@ function magnetRay(st, o, d, angle) {
   if (!bay || st.done) return null;
   let best = null;
   bay.plates.forEach((p, i) => {
-    if (st.dead[st.bay][i] || Math.abs(d.x) < 1e-9) return;
-    const t = (p.x - o.x) / d.x;
-    if (t <= 0) return;
+    if (st.dead[st.bay][i]) return;
+    const c = plateCross(p, o, d);
+    if (!c || c.t <= 0) return;
     // The point of the plate (inset a little) closest to where the ray crosses its plane.
-    const y = Math.max(p.y - p.h * 0.47, Math.min(p.y + p.h * 0.47, o.y + d.y * t));
-    const z = Math.max(p.z - p.w * 0.47, Math.min(p.z + p.w * 0.47, o.z + d.z * t));
-    const v = { x: p.x - o.x, y: y - o.y, z: z - o.z }, l = Math.hypot(v.x, v.y, v.z);
+    const y = Math.max(p.y - p.h * 0.47, Math.min(p.y + p.h * 0.47, c.y));
+    const lat = Math.max(-p.w * 0.47, Math.min(p.w * 0.47, c.lat)), nz = p.nz || 0;
+    const v = { x: p.x - nz * lat - o.x, y: y - o.y, z: p.z + p.nx * lat - o.z }, l = Math.hypot(v.x, v.y, v.z);
     const a = Math.acos(Math.min(1, (v.x * d.x + v.y * d.y + v.z * d.z) / l));
     if (a > angle || (best && a >= best.a)) return;
     const nd = { x: v.x / l, y: v.y / l, z: v.z / l }, r = stageRay(st, o, nd);

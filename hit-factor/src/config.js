@@ -20,14 +20,23 @@ const CFG = {
   AIR_CONTROL: 2.2,       // rad/s the velocity bends toward your view while holding W alone
   SLIDE_MIN: 5,           // speed needed to start a slide (also on landing: the slide-hop)
   SLIDE_BOOST: 2.6,       // once per cooldown, and only up to SLIDE_BOOST_CAP: chaining holds speed, doesn't stack it
-  SLIDE_BOOST_CAP: 11.5,
+  SLIDE_BOOST_CAP: 12.5,  // (was 11.5; user 2026-12-03: "you can just crouch slide and then that's your max speed")
+  // Momentum (same note): speed you EARN past the slide - drop into a slide (the fall turns into speed), kick off a
+  // wall-run (a shove along the wall). Up to SPEED_CAP; nothing else is capped, so it bleeds off by friction as before.
+  DROP_SLIDE_K: 0.45,     // of the fall speed past DROP_SLIDE_MIN, added forward when you land in a slide
+  DROP_SLIDE_MIN: 6,
+  WALLJUMP_ALONG: 1.4,    // added along the wall when you kick off it
+  SPEED_CAP: 15.5,
+  KICKWALL_P: 0.85,
+  TURN_P: 0.75,           // chance the course turns 90 deg at a bay (away from its range); campaigns pass opts.turns        // chance a plain section (gap/climb/steps/stones/drop/fork/field) gets an optional wall along one edge
   SLIDE_FRICTION: 0.9,
   SLIDE_END: 2.6,
   SLIDE_COOLDOWN: 1.0,
   WALLRUN_MIN: 5.5,       // speed along the wall needed to start
-  WALLRUN_SPEED: 10.5,    // pulled up toward this along the wall
+  WALLRUN_SPEED: 11,    // pulled up toward this along the wall
   WALL_ACCEL: 6,
   WALLRUN_TIME: 1.6,
+  WALL_RECATCH: 3,        // m/s into the wall you just left needed to catch it again before landing
   WALL_CATCH: 1,          // catching the wall slows a fall to at most this (m/s); a rise you bring in is kept...
   WALL_GRAVITY: 3,        // ...but full gravity eats it (the wall never lifts you), then this slow sag
   WALLJUMP_OUT: 6,        // jump off the wall: this much away from it, plus a full jump up
@@ -44,6 +53,15 @@ const CFG = {
   MANTLE_MAX: 1.85,       // ledge height above the feet that can be climbed
   VAULT_MAX: 1.15,        // ...and that's vaulted at a run without jumping
   MANTLE_TIME: 0.3,
+  CLIMB_SPEED: 2.3,
+  // Wall climb (Mirror's Edge): hit a wall face-on in the air at speed, holding W, and run up it.
+  WALLCLIMB_MIN: 5,       // m/s into the wall needed (a sprint is 9)
+  WALLCLIMB_FACING: 0.75, // how square on (cos of the angle between view and the wall's face)
+  WALLCLIMB_FALL: 3,      // already falling faster than this when you hit it: no climb (jumping short of a gap and climbing out isn't a thing)
+  WALLCLIMB_V: 5,         // m/s up while climbing...
+  WALLCLIMB_TIME: 0.42,   // ...for up to this long (scaled 45-100 % by speed): ~2 steps, then gravity
+  CLIMBKICK_OUT: 6.5,     // jump mid-climb: this much back off the wall, a full jump up, turned round       // ladders (the way round a hard section, user 2026-12-03): slow on purpose
+  LADDER_REACH: 0.9,      // grab (E / click) within this of the ladder's face
   FALL_Y: -8,             // this far below the last platform stood on, you are back on it
 
   // bullet time (user 2026-12-01): when a drill starts (make ready, reload) the world - and the clock -

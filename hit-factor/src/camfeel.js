@@ -23,8 +23,9 @@ const wrapAngle = a => Math.atan2(Math.sin(a), Math.cos(a));
 // Physics events -> impulses. power = landing speed (m/s, positive down) for "land".
 function camEvent(c, e, power = 0) {
   if (e === "land") c.dipV -= 0.7 + 3.6 * Math.max(0, Math.min(1, (power - 2) / 12));
-  if (e === "jump" || e === "walljump") c.dipV += 0.9;
+  if (e === "jump" || e === "walljump" || e === "climbkick") c.dipV += 0.9;
   if (e === "slide") { c.dipV -= 0.7; c.fovPunch = 8; }
+  if (e === "dropslide") { c.dipV -= 1.2; c.fovPunch = 11; }   // a drop turned into speed: hits harder
   if (e === "wallrun") c.fovPunch = 6;
   if (e === "vault" || e === "mantle") c.dipV -= 1.2;
   if (e === "shot") { c.dipV -= 0.18; c.fovPunch -= 1.2; }        // the head takes the shot

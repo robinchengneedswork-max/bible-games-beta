@@ -211,6 +211,67 @@ function mergeStatic(s) {
   }
 }
 
+// --------------------------------------------------------------------------------- the ghost
+// Your best run, a see-through red figure with joints (user 2026-12-03: "a couple of basic poses for the
+// ghost? sprint, slide, crouch, wall run"): hips, torso + head, two-part arms and legs, posed from the
+// sample's GHOST_POSE and animated by its speed. It faces -z, like the camera.
+function makeGhost() {
+  const m = new THREE.MeshBasicMaterial({ color: COL.red, transparent: true, opacity: 0.34, depthWrite: false });
+  const seg = (parent, w, h, d, x, y, z = 0) => {       // a pivot at (x,y,z) with a box hanging below it (h < 0) or standing on it
+    const piv = new THREE.Group(); piv.position.set(x, y, z); parent.add(piv);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, Math.abs(h), d), m); b.position.y = h / 2; piv.add(b);
+    return piv;
+  };
+  const root = new THREE.Group(), body = new THREE.Group();
+  root.add(body);
+  body.position.y = 0.94;
+  const torso = seg(body, 0.44, 0.66, 0.26, 0, 0);
+  const head = seg(torso, 0.25, 0.27, 0.27, 0, 0.74);    // head
+  if (xmasOn()) santaHat(head, m);
+  const limb = (parent, x, y, w1, l1, w2, l2) => { const a = seg(parent, w1, -l1, w1, x, y); return [a, seg(a, w2, -l2, w2, 0, -l1)]; };
+  const armL = limb(torso, -0.3, 0.62, 0.13, 0.32, 0.11, 0.32), armR = limb(torso, 0.3, 0.62, 0.13, 0.32, 0.11, 0.32);
+  const legL = limb(body, -0.12, 0, 0.17, 0.46, 0.15, 0.46), legR = limb(body, 0.12, 0, 0.17, 0.46, 0.15, 0.46);
+  root.visible = false;
+  return { root, body, torso, armL, armR, legL, legR, ph: 0, cur: null };
+}
+// Target joint angles for a pose. x rotation: + swings a hanging limb forward (-z); a knee bends with -,
+// an elbow with +; torso lean forward is -. roll (body z): + tips the top to the left.
+function ghostTarget(gh, g) {
+  const P = GHOST_POSE, amp = Math.min(1, g.speed / 9), ph = gh.ph, sn = Math.sin(ph), cs = Math.cos(ph);
+  const run = () => ({
+    hip: 0.94 - 0.05 * amp * Math.abs(cs), lean: -0.32 * amp, roll: 0,
+    lt: sn * 0.95 * amp, lk: -0.12 - amp * (0.25 + 1.0 * Math.max(0, cs)), rt: -sn * 0.95 * amp, rk: -0.12 - amp * (0.25 + 1.0 * Math.max(0, -cs)),
+    ls: -sn * 0.85 * amp, le: 0.25 + 0.95 * amp, lo: 0.08, rs: sn * 0.85 * amp, re: 0.25 + 0.95 * amp, ro: 0.08,
+  });
+  switch (g.pose) {
+    case P.slide: return { hip: 0.42, lean: 0.62, roll: 0, lt: 1.35, lk: -0.08, rt: 0.55, rk: -1.7, ls: -0.5, le: 0.3, lo: 0.6, rs: 0.9, re: 0.5, ro: 0.15 };
+    case P.crouch: return { hip: 0.56 - 0.03 * amp * Math.abs(cs), lean: -0.35, roll: 0, lt: 1.25 + sn * 0.3 * amp, lk: -1.95, rt: 1.25 - sn * 0.3 * amp, rk: -1.95, ls: 1.2, le: 0.5, lo: 0.1, rs: 1.3, re: 0.3, ro: 0.05 };
+    case P.air: return { hip: 0.94, lean: -0.15, roll: 0, lt: 0.95, lk: -1.4, rt: 0.15, rk: -0.7, ls: 0.4, le: 0.5, lo: 0.7, rs: 0.6, re: 0.4, ro: 0.6 };
+    case P.wallL: case P.wallR: {
+      const r = run(), L = g.pose === P.wallL;
+      return { ...r, roll: L ? -0.42 : 0.42, lo: L ? 0.08 : 1.1, ro: L ? 1.1 : 0.08 };   // feet to the wall, the outer arm out for balance
+    }
+    case P.ladder: return { hip: 0.94, lean: 0.05, roll: 0, lt: 0.65 + sn * 0.5, lk: -1.1 - sn * 0.4, rt: 0.65 - sn * 0.5, rk: -1.1 + sn * 0.4,
+      ls: 2.6 - sn * 0.35, le: 0.5, lo: 0.05, rs: 2.6 + sn * 0.35, re: 0.5, ro: 0.05 };
+    case P.mantle: return { hip: 0.75, lean: -0.55, roll: 0, lt: 1.3, lk: -1.7, rt: 0.6, rk: -1.0, ls: 1.1, le: 0.15, lo: 0.2, rs: 1.1, re: 0.15, ro: 0.2 };
+    default: {
+      if (g.speed < 1.2) return { ...run(), ls: 1.45, le: 0.15, lo: -0.25, rs: 1.5, re: 0.05, ro: -0.12 };   // standing: on target
+      return run();
+    }
+  }
+}
+function poseGhost(gh, g, dt) {
+  // The cycle runs with distance (a stride ~1.2 m) - or with height on a ladder.
+  gh.ph += (g.pose === GHOST_POSE.ladder ? Math.abs(g.vy) * Math.PI / 0.6 : g.speed * Math.PI / 1.2) * dt;
+  const t = ghostTarget(gh, g), k = Math.min(1, dt * 16);
+  if (!gh.cur) gh.cur = { ...t };
+  for (const key in t) gh.cur[key] += (t[key] - gh.cur[key]) * k;
+  const c = gh.cur;
+  gh.body.position.y = c.hip; gh.body.rotation.z = c.roll; gh.torso.rotation.x = c.lean;
+  gh.legL[0].rotation.x = c.lt; gh.legL[1].rotation.x = c.lk; gh.legR[0].rotation.x = c.rt; gh.legR[1].rotation.x = c.rk;
+  gh.armL[0].rotation.set(c.ls, 0, -c.lo); gh.armL[1].rotation.x = c.le; gh.armR[0].rotation.set(c.rs, 0, c.ro); gh.armR[1].rotation.x = c.re;
+}
+
 // --------------------------------------------------------------------------------- the world
 function buildScene(course) {
   const s = new THREE.Scene();
@@ -225,15 +286,16 @@ function buildScene(course) {
   R.sun = sun;
 
   const edgeMat = new THREE.LineBasicMaterial({ color: COL.edge });
-  const colours = { plat: COL.white, range: 0xeeeeee, wall: 0xffffff, bar: 0xffffff, block: 0xffffff, berm: COL.grey, table: COL.dark, runwall: 0xdcdcdc, post: 0x4a4a4a, container: 0x9a9a9a, beam: 0x3a3a3a, rig: 0x4a4a4a, cable: 0x2a2a2a, barricade: 0xcdcdcd, divider: 0xdcdcdc };
+  const colours = { plat: COL.white, range: 0xeeeeee, wall: 0xffffff, bar: 0xffffff, block: 0xffffff, berm: COL.grey, table: COL.dark, runwall: 0xdcdcdc, post: 0x4a4a4a, container: 0x9a9a9a, beam: 0x3a3a3a, pit: 0xe4e4e4, ladder: 0x2e2e2e, rig: 0x4a4a4a, cable: 0x2a2a2a, barricade: 0xcdcdcd, divider: 0xdcdcdc };
   buildCity(s, course, edgeMat);
   // The course's boxes, merged: one mesh per colour (x casts-a-shadow), all their edges in one line set.
   const groups = new Map(), edges = [];
   // Cranes over the yards (course.rigs): runway girders both sides, legs to the street, a bridge over
   // each cable, the cables. Nothing collides; drawn with the course boxes.
   const extra = [];
+  // Each rig is built in its leg's own frame (it runs along local z) and turned into place with r.xf.
   for (const r of course.rigs || []) {
-    const top = r.top, foot = (course.street != null ? course.street : top - 40);
+    const top = r.top, foot = (course.street != null ? course.street : top - 40), n0 = extra.length;
     for (const x of [r.x0, r.x1]) {
       extra.push({ min: [x - 0.35, top, r.z0], max: [x + 0.35, top + 0.9, r.z1], kind: "rig" });
       for (const zz of [r.z0, r.z1 - 0.7]) extra.push({ min: [x - 0.35, foot, zz], max: [x + 0.35, top, zz + 0.7], kind: "rig" });
@@ -242,9 +304,22 @@ function buildScene(course) {
     for (const zz of zs) extra.push({ min: [r.x0, top + 0.9, zz - 0.3], max: [r.x1, top + 1.5, zz + 0.3], kind: "rig" });
     for (const c of r.cables) extra.push({ min: [c.x - 0.025, c.y0, c.z - 0.025], max: [c.x + 0.025, c.y1 === top ? top + 1 : c.y1, c.z + 0.025], kind: "cable" });
     for (const sp of r.spreaders) extra.push({ min: sp.min, max: sp.max, kind: "rig" });
+    if (r.xf) for (let i = n0; i < extra.length; i++) { const a = xfAABB(extra[i].min, extra[i].max, r.xf); extra[i] = { ...extra[i], min: a.min, max: a.max }; }
+  }
+  // Ladders (the way up out of a pit): two rails off the face, rungs every 0.3 m, hoops over the top.
+  // Built facing +z about the ladder's foot, then turned to face L.d.
+  for (const L of course.ladders || []) {
+    const d = L.d || { x: 0, z: 1 }, X = { q: d.z > 0.5 ? 0 : d.x > 0.5 ? 1 : d.z < -0.5 ? 2 : 3, ox: L.x, oz: L.z }, n0 = extra.length;
+    const z0 = -0.14, z1 = -0.02, hw = L.w / 2;
+    for (const x of [-hw, hw]) {
+      extra.push({ min: [x - 0.035, L.y0, z0], max: [x + 0.035, L.y1 + 1.1, z1], kind: "ladder" });
+      extra.push({ min: [x - 0.035, L.y1 + 1.05, z1], max: [x + 0.035, L.y1 + 1.12, 0.5], kind: "ladder" });   // grab rails over the top
+    }
+    for (let y = L.y0 + 0.3; y < L.y1 + 0.05; y += 0.3) extra.push({ min: [-hw, y - 0.02, z0 + 0.03], max: [hw, y + 0.02, z1 - 0.02], kind: "ladder" });
+    for (let i = n0; i < extra.length; i++) { const a = xfAABB(extra[i].min, extra[i].max, X); extra[i] = { ...extra[i], min: a.min, max: a.max }; }
   }
   for (const b of course.boxes.concat(extra)) {
-    if (b.kind === "roof" || b.kind === "prop" || b.vis) continue;   // drawn by buildCity
+    if (b.kind === "roof" || b.kind === "prop" || b.kind === "face" || b.vis) continue;   // drawn by buildCity (a face is the building under the roof)
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
     const g = new THREE.BoxGeometry(sx, sy, sz).toNonIndexed();
     g.translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
@@ -252,7 +327,7 @@ function buildScene(course) {
     if (!groups.has(key)) groups.set(key, { col, cast, pos: [], nor: [] });
     const gr = groups.get(key);
     gr.pos.push(...g.attributes.position.array); gr.nor.push(...g.attributes.normal.array);
-    if (b.kind !== "table" && b.kind !== "cable") edges.push(...new THREE.EdgesGeometry(g).attributes.position.array);
+    if (b.kind !== "table" && b.kind !== "cable" && b.kind !== "ladder") edges.push(...new THREE.EdgesGeometry(g).attributes.position.array);
     if (b.kind === "container") {
       // Corrugated sides: vertical ribs every 0.3 m, and the door end.
       for (let zz = b.min[2] + 0.3; zz < b.max[2] - 0.1; zz += 0.3) for (const x of [b.min[0] - 0.005, b.max[0] + 0.005]) edges.push(x, b.min[1] + 0.1, zz, x, b.max[1] - 0.1, zz);
@@ -290,7 +365,7 @@ function buildScene(course) {
     tablePistol.mag.visible = false;
     s.add(tablePistol.root);
 
-    const rotY = p.plates[0].nx > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const rotY = Math.atan2(p.plates[0].nx, p.plates[0].nz || 0);   // the steel faces back at the box
     const plates = p.plates.map(pl => {
       const grp = new THREE.Group();
       grp.position.set(pl.x, pl.y, pl.z);
@@ -321,7 +396,7 @@ function buildScene(course) {
     tex.anisotropy = 8;
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(sg.w, sg.h), new THREE.MeshBasicMaterial({ map: tex }));
     sign.position.set(sg.x, sg.y, sg.z);
-    sign.rotation.y = rotY;
+    sign.rotation.y = Math.atan2(sg.nx, sg.nz || 0);
     const back = new THREE.Mesh(new THREE.BoxGeometry(sg.w + 0.2, sg.h + 0.2, 0.1), new THREE.MeshLambertMaterial({ color: COL.dark }));
     back.position.z = -0.06;
     sign.add(back);
@@ -330,16 +405,11 @@ function buildScene(course) {
   });
 
   mergeStatic(s);
+  R.xmas = null;
+  if (xmasOn()) addXmas(s, course);   // xmas.js: lights, trees, wreaths, snow (after the merge: they twinkle and fall)
   // The ghost: your best run on this stage, a see-through red runner (added after mergeStatic: it moves).
-  {
-    const m = new THREE.MeshBasicMaterial({ color: COL.red, transparent: true, opacity: 0.32, depthWrite: false });
-    const gh = new THREE.Group();
-    const part = (w, h, d, x, y) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, 0); gh.add(p); };
-    part(0.5, 0.75, 0.28, 0, 1.12); part(0.26, 0.26, 0.26, 0, 1.68); part(0.18, 0.75, 0.2, -0.13, 0.38); part(0.18, 0.75, 0.2, 0.13, 0.38);
-    gh.visible = false;
-    s.add(gh);
-    R.ghost = gh;
-  }
+  R.ghost = makeGhost();
+  s.add(R.ghost.root);
   R.scene = s;
   R.fx = [];
   R.holes = [];
@@ -429,15 +499,15 @@ function buildCity(s, course, edgeMat) {
     if (d.type === "body") block(d.min, d.max, { edge: edgeMat });
     if (d.type === "tower") {
       block(d.min, d.max, d);
-      if (d.bill) s.add(billboard(d.bill, d.min[2], d.max[2]));
+      if (d.bill) s.add(billboard(xmasBill(d.bill)));
     }
     if (d.type === "street") {
-      const g = new THREE.Mesh(new THREE.PlaneGeometry(700, d.z1 - d.z0), new THREE.MeshLambertMaterial({ color: 0xdedede }));
-      g.rotation.x = -Math.PI / 2; g.position.set(0, d.y, (d.z0 + d.z1) / 2); s.add(g);
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(d.max[0] - d.min[0], d.max[2] - d.min[2]), new THREE.MeshLambertMaterial({ color: 0xdedede }));
+      g.rotation.x = -Math.PI / 2; g.position.set((d.min[0] + d.max[0]) / 2, d.y, (d.min[2] + d.max[2]) / 2); s.add(g);
     }
   }
   // Wall-run walls: the near face of a tall tower.
-  for (const b of course.boxes) if (b.vis) block(b.vis.min, b.vis.max, { edge: edgeMat, neon: b.vis.neon });
+  for (const b of course.boxes) if (b.vis) { block(b.vis.min, b.vis.max, { edge: edgeMat, neon: b.vis.neon }); if (b.vis.tag) s.add(wallTag(b.vis.tag)); }
   {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(acc.pos, 3));
@@ -478,18 +548,74 @@ function buildCity(s, course, edgeMat) {
     }
   }
 }
-// A red billboard on a tower's face toward the course: two lines and a reference.
-function billboard(b, z0, z1) {
-  const c = document.createElement("canvas"); c.width = 1024; c.height = 384;
+// A billboard on a tower's face toward the course: a corporate ad for the world (two lines and the brand),
+// with a verse sprayed across it that answers it (city.js CITY_BILLS; user 2026-12-03).
+// b: { lines, tag, y, c (the face's centre), n (its outward normal), len (how wide the tower is) }.
+function billboard(b) {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 512;
   const x = c.getContext("2d");
-  x.fillStyle = "#d9221a"; x.fillRect(0, 0, 1024, 384);
-  x.fillStyle = "#fff"; x.textAlign = "center"; x.font = "bold 92px Arial Black, Arial, sans-serif";
-  x.fillText(b.lines[0].toUpperCase(), 512, 130, 960); x.fillText(b.lines[1].toUpperCase(), 512, 240, 960);
-  x.font = "bold 44px monospace"; x.fillText(b.lines[2], 512, 330);
+  const g = x.createLinearGradient(0, 0, 0, 512); g.addColorStop(0, "#26262b"); g.addColorStop(1, "#0d0d10");
+  x.fillStyle = g; x.fillRect(0, 0, 1024, 512);
+  x.fillStyle = "#d9221a"; x.fillRect(0, 436, 1024, 76);                         // the brand bar
+  x.fillStyle = "#fff"; x.textAlign = "left"; x.font = "900 92px Arial Black, Arial, sans-serif";
+  x.fillText(b.lines[0].toUpperCase(), 44, 108, 940); x.fillText(b.lines[1].toUpperCase(), 44, 212, 940);
+  x.font = "bold 44px Arial, sans-serif"; x.fillText(b.lines[2] + "™", 44, 490);
+  // the answer, sprayed under the slogan (the slogan stays readable: the joke needs both)
+  if (b.tag) sprayTag(x, b.tag[0], b.tag[1], 1024, 512, { ink: "#f4f4f0", outline: "#111", ref: "#ff3b30", seed: b.tag[0].length, over: true });
   const t = new THREE.CanvasTexture(c); t.anisotropy = 8;
-  const w = Math.min(14, (z1 - z0) - 1), m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.375), new THREE.MeshBasicMaterial({ map: t }));
-  m.position.set(b.face + b.nx * 0.05, b.y, (z0 + z1) / 2);
-  m.rotation.y = b.nx > 0 ? Math.PI / 2 : -Math.PI / 2;
+  const w = Math.min(14, b.len - 1), m = new THREE.Mesh(new THREE.PlaneGeometry(w, w * 0.5), new THREE.MeshBasicMaterial({ map: t }));
+  m.position.set(b.c.x + b.n.x * 0.05, b.y, b.c.z + b.n.z * 0.05);
+  m.rotation.y = Math.atan2(b.n.x, b.n.z);
+  return m;
+}
+
+// Spray paint: a hand-ish slanted scrawl (each letter a little off, a soft overspray, drips) and the reference.
+// opts.over: across an ad (tilted, over its lower half).
+function sprayTag(x, text, ref, W, H, opts) {
+  let sd = opts.seed * 9301 + 49297;
+  const rnd = () => ((sd = (sd * 9301 + 49297) % 233280) / 233280);
+  x.save();
+  x.translate(W * 0.5, H * (opts.over ? 0.66 : 0.45));
+  x.rotate(-0.06 - rnd() * 0.05);
+  const words = text.toUpperCase().split(" "), lines = [];
+  let line = "";
+  x.font = "italic 900 80px Impact, 'Arial Black', sans-serif";
+  for (const w of words) { const t = line ? line + " " + w : w; if (x.measureText(t).width > W * 0.84 && line) { lines.push(line); line = w; } else line = t; }
+  lines.push(line);
+  const size = Math.min(opts.over ? 64 : 80, (H * (opts.over ? 0.32 : 0.7)) / lines.length / 1.05);
+  x.font = `italic 900 ${size}px Impact, 'Arial Black', sans-serif`;
+  x.textAlign = "center"; x.textBaseline = "middle"; x.lineJoin = "round";
+  lines.forEach((l, i) => {
+    const y = (i - (lines.length - 1) / 2) * size * 1.05;
+    const w = x.measureText(l).width, sc = Math.min(1, W * 0.86 / w);
+    x.save(); x.translate(0, y); x.scale(sc, 1);
+    x.shadowColor = opts.ink; x.shadowBlur = size * 0.18;               // overspray
+    if (opts.outline) { x.strokeStyle = opts.outline; x.lineWidth = size * 0.14; x.strokeText(l, 0, 0); }
+    x.fillStyle = opts.ink; x.fillText(l, 0, 0);
+    x.shadowBlur = 0;
+    for (let k = 0; k < 3; k++) {                                       // drips
+      const dx = (rnd() - 0.5) * w * 0.9, len = size * (0.25 + rnd() * 0.7);
+      x.fillRect(dx, size * 0.32, Math.max(2, size * 0.05), len);
+      x.beginPath(); x.arc(dx + size * 0.025, size * 0.32 + len, size * 0.04, 0, 7); x.fill();
+    }
+    x.restore();
+  });
+  x.font = `900 ${Math.round(size * 0.55)}px Impact, 'Arial Black', sans-serif`;
+  x.fillStyle = opts.ref; x.textAlign = "right";
+  if (opts.outline) { x.strokeStyle = opts.outline; x.lineWidth = size * 0.08; x.strokeText(ref, W * 0.44, (lines.length / 2) * size * 1.05 + size * 0.3); }
+  x.fillText(ref, W * 0.44, (lines.length / 2) * size * 1.05 + size * 0.3);
+  x.restore();
+}
+
+// A verse sprayed on a wall-run tower's face (city.js b.vis.tag), above the run.
+function wallTag(t) {
+  const w = Math.min(16, t.len - 1), h = w * 0.34;
+  const c = document.createElement("canvas"); c.width = 1024; c.height = Math.round(1024 * h / w);
+  sprayTag(c.getContext("2d"), t.text[0], t.text[1], c.width, c.height, { ink: "#141414", ref: "#d9221a", seed: t.text[0].length + 7 });
+  const tex = new THREE.CanvasTexture(c); tex.anisotropy = 8;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, polygonOffset: true, polygonOffsetFactor: -2, depthWrite: false }));
+  m.position.set(t.c.x + t.n.x * 0.03, t.y + h / 2, t.c.z + t.n.z * 0.03);
+  m.rotation.y = Math.atan2(t.n.x, t.n.z);
   return m;
 }
 
@@ -571,13 +697,15 @@ function drawSign(sg, title, sub) {
 }
 
 // ------------------------------------------------------------------------------------ effects
-function shatter(at, nx, colour, n = 26) {
-  for (let i = 0; i < n; i++) {
+// n: the plate's facing { x, z }; the bits fly off its back, spread along its face.
+function shatter(at, n, colour, count = 26) {
+  for (let i = 0; i < count; i++) {
     const g = new THREE.TetrahedronGeometry(0.06 + Math.random() * 0.12);
     const mesh = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: colour, flatShading: true, transparent: true }));
-    mesh.position.set(at.x, at.y + (Math.random() - 0.5) * 0.9, at.z + (Math.random() - 0.5) * 1.4);
+    const lat = (Math.random() - 0.5) * 1.4, sp = (Math.random() - 0.5) * 5, back = 1 + Math.random() * 4, jit = Math.random() - 0.5;
+    mesh.position.set(at.x - n.z * lat, at.y + (Math.random() - 0.5) * 0.9, at.z + n.x * lat);
     R.scene.add(mesh);
-    R.fx.push({ mesh, life: 1.6, age: 0, v: new THREE.Vector3(-nx * (1 + Math.random() * 4) + (Math.random() - 0.5), 1 + Math.random() * 4, (Math.random() - 0.5) * 5),
+    R.fx.push({ mesh, life: 1.6, age: 0, v: new THREE.Vector3(-n.x * back - n.z * sp + jit * n.x, 1 + Math.random() * 4, -n.z * back + n.x * sp + jit * n.z),
       spin: new THREE.Vector3(Math.random() * 9, Math.random() * 9, Math.random() * 9) });
   }
 }
@@ -619,14 +747,15 @@ function renderFrame(pl, st, view, dt) {
   const c = view.cam, ln = view.lean || { x: 0, z: 0, roll: 0 }, rec = view.rec || { p: 0, y: 0 };
   cam.position.set(pl.pos.x + c.x + ln.x, pl.pos.y + eyeHeight(pl) + c.y, pl.pos.z + c.z + ln.z);
   cam.rotation.set(pl.pitch + view.kick + rec.p, c.yaw + rec.y, c.roll + ln.roll);
+  updateXmas(cam, dt);
   if (R.ghost) {
     const g = view.ghost;
-    R.ghost.visible = !!g && Math.hypot(g.x - cam.position.x, g.z - cam.position.z) > 1.2;   // never in your face
-    if (g) { R.ghost.position.set(g.x, g.y, g.z); R.ghost.rotation.y = g.yaw; }
+    R.ghost.root.visible = !!g && Math.hypot(g.x - cam.position.x, g.z - cam.position.z) > 1.2;   // never in your face
+    if (g) { R.ghost.root.position.set(g.x, g.y, g.z); R.ghost.root.rotation.y = g.yaw; poseGhost(R.ghost, g, dt); }
   }
   if (R.muzzle) { R.muzzle.position.copy(cam.position); R.muzzle.intensity = Math.max(0, R.muzzle.intensity - dt * 60); }
   tickBrass(dt);
-  const fov = CFG.FOV + (CFG.ADS_FOV - CFG.FOV) * view.ads + (Math.min(8, Math.max(0, view.speed - CFG.RUN) * 1.2) + c.fov) * (1 - view.ads);
+  const fov = CFG.FOV + (CFG.ADS_FOV - CFG.FOV) * view.ads + (Math.min(14, Math.max(0, view.speed - CFG.RUN) * 2.1) + c.fov) * (1 - view.ads);
   if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
   R.sun.position.set(pl.pos.x + 25, pl.pos.y + 55, pl.pos.z + 15);
   R.sun.target.position.set(pl.pos.x, pl.pos.y, pl.pos.z + 10);

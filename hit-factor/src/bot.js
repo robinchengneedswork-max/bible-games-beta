@@ -15,12 +15,14 @@ function botInput(bot, pl) {
   const dx = wp.x - pl.pos.x, dz = wp.z - pl.pos.z;
   inp.yaw = Math.atan2(-dx, -dz);
   inp.fwd = 1;
-  const passed = pl.pos.z >= wp.z - 0.05;
+  const d = wp.d || { x: 0, z: 1 };                       // the leg's heading (the course turns at bays)
+  const passed = (pl.pos.x - wp.x) * d.x + (pl.pos.z - wp.z) * d.z >= -0.05;
   const near = Math.hypot(dx, dz) < (wp.act === "box" ? 0.6 : 0.9);
   if (passed || near) {
     if (wp.act === "jump") { inp.jumpPressed = true; inp.jump = true; }
     if (wp.act === "slide") bot.slide = true;
     if (wp.act === "stand") bot.slide = false;
+    if (wp.act === "use") inp.use = true;                 // grab the ladder
     if (wp.act === "box") bot.reached.push(wp.bay);
     bot.i++;
     inp.slide = bot.slide;

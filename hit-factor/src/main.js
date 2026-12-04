@@ -21,10 +21,10 @@ document.addEventListener("input", e => {
 });
 
 const G = {
-  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily",
+  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily", ghostPick: "mine",
   course: null, content: null, st: null, pl: null, bot: null,
   playing: false, paused: false, acc: 0, last: 0, now: 0,
-  camK: 1, keys: new Set(), jumpEdge: false, fireEdge: false, ads: false, adsK: 0, kick: 0, roll: 0, flags: {},
+  camK: 1, keys: new Set(), jumpEdge: false, fireEdge: false, useEdge: false, ads: false, adsK: 0, kick: 0, roll: 0, flags: {},
   rec: { p: 0, pv: 0, y: 0, yv: 0 },                         // recoil: a spring on the aim
   vk: { z: 0, zv: 0, rx: 0, rxv: 0, rz: 0, rzv: 0 },          // the gun's kick in the hands
   bloom: 0, leanK: 0, hitmark: null,
@@ -47,8 +47,10 @@ function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
 // ------------------------------------------------------------------------------------- menu
 async function loadMenu() {
   G.menu = await api.get("/menu");
-  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed }); } catch (e) { /* none */ }
+  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine" }); } catch (e) { /* none */ }
   try { const k = parseFloat(localStorage.getItem("hitfactor.camk")); if (k >= 0 && k <= 2) G.camK = k; } catch (e) { /* none */ }
+  SEASON.mode = seasonDefault();
+  try { const x = localStorage.getItem("hitfactor.xmas"); if (XMAS_MODES.includes(x)) SEASON.mode = x; } catch (e) { /* none */ }
   showCamK();
   drawMenu();
 }
@@ -67,14 +69,31 @@ function drawMenu() {
   document.querySelector("#menu .card").classList.toggle("ranked", ranked);
   $("#scope-name").innerHTML = `${esc(sc.name)} <small>${R0.chapters ? sc.n : (sc.nNoChapter ?? sc.n)} questions</small>`;
   $("#mode-name").innerHTML = R0.mode === "range" ? "Range <small>questions only: read the bay, spawn in the box, shoot</small>" : "Course <small>run the rooftops, shoot at each bay</small>";
+  $("#xmas-name").innerHTML = { off: "Off <small>the usual city: ads for the world, verses sprayed over them</small>", lights: "Lights <small>snow, lights, trees, bells</small>", music: "Lights + music <small>and a music box playing carols (M mutes)</small>" }[SEASON.mode];
   $("#order-name").innerHTML = R0.order ? "On <small>one per bay: shoot all four plates in order</small>" : "Off <small>pick-one questions only</small>";
   $("#chapters-name").innerHTML = R0.chapters ? "On <small>\"which chapter?\" questions included</small>" : "Off <small>no \"which chapter?\" guesses</small>";
   $("#reload-name").textContent = rl.name;
   $("#seed-name").textContent = "#" + stg.seed;
-  try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed })); } catch (e) { /* private window */ }
+  // The online board (board.js): who leads this stage, and whose ghost you race.
+  $("#ghost-row").classList.toggle("hidden", !ranked || R0.mode !== "course");
+  $("#ghost-name").innerHTML = G.ghostPick === "leader" ? "The leader <small>race whoever is top of today's board</small>" : "Yours <small>your own best run on this stage</small>";
+  if (ranked) BoardNet.leader(stg.key).then(b => {
+    if (!b || !b.top.length || curStage().key !== stg.key || $("#kind-name small .lead")) return;
+    const L = b.top[0], small = $("#kind-name small");
+    if (small) small.insertAdjacentHTML("beforeend", `<span class="lead"> · leader ${L.total.toFixed(2)} s ${esc(L.name)}${b.you ? " · you're " + ordinal(b.you.rank) + " of " + b.n : ""}</span>`);
+  });
+  try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed, ghostPick: G.ghostPick })); } catch (e) { /* private window */ }
 }
+for (const b of document.querySelectorAll("[data-ghost]")) b.onclick = () => { G.ghostPick = G.ghostPick === "leader" ? "mine" : "leader"; drawMenu(); };
 function toFree() { if (G.kind === "free") return; const s = curStage(); Object.assign(G, s.rules, { seed: s.seed, kind: "free" }); }
 for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { G.kind = KINDS[(KINDS.indexOf(G.kind) + +b.dataset.kind + KINDS.length) % KINDS.length]; drawMenu(); };
+// Christmas (xmas.js): looks and sounds only, so it never makes a run unranked.
+for (const b of document.querySelectorAll("[data-xmas]")) b.onclick = () => {
+  SEASON.mode = XMAS_MODES[(XMAS_MODES.indexOf(SEASON.mode) + +b.dataset.xmas + 3) % 3];
+  try { localStorage.setItem("hitfactor.xmas", SEASON.mode); } catch (e) { /* private window */ }
+  audioInit();
+  drawMenu();
+};
 for (const b of document.querySelectorAll("[data-toggle]")) b.onclick = () => {
   toFree();
   if (b.dataset.toggle === "mode") G.mode = G.mode === "range" ? "course" : "range";
@@ -122,6 +141,10 @@ async function start(fresh) {
   // Your best run on this stage runs beside you; this run is recorded in case it beats it.
   G.ghostRec = createGhostRec();
   G.ghost = RR.mode === "course" ? ghostFor(localStorage, RUN.key) : null;
+  if (G.ghostPick === "leader" && RUN.stage.key && RUN.key === RUN.stage.key && RR.mode === "course" && !BOT) {
+    const st0 = G.st;   // the leader's run arrives while you stand at the start; yours stays if there's none
+    BoardNet.leaderGhost(RUN.key).then(g => { if (G.st === st0 && g && g.ok && Array.isArray(g.s) && g.s.length) G.ghost = g.s; }, () => {});
+  }
   G.pl = createPlayer(G.course.spawn);
   G.bot = BOT && RR.mode !== "range" ? createBot(G.course) : null;
   if (G.st.briefing) spawnInBay();
@@ -135,7 +158,7 @@ async function start(fresh) {
 // Range mode: stand in the current bay's box facing the steel.
 function spawnInBay() {
   const b = currentBay(G.st);
-  G.pl = createPlayer({ x: b.box.x, y: b.box.y + 0.02, z: b.box.z, yaw: b.side > 0 ? -Math.PI / 2 : Math.PI / 2 });
+  G.pl = createPlayer({ x: b.box.x, y: b.box.y + 0.02, z: b.box.z, yaw: yawOf(b.face || { x: b.side, z: 0 }) });
   G.pl.pitch = -0.02;
   G.prevPos = null;
 }
@@ -175,7 +198,11 @@ addEventListener("mousemove", e => {
 addEventListener("mousedown", e => {
   if (!G.playing || G.paused) return;
   if (document.pointerLockElement !== $("#view")) { lock(); return; }
-  if (e.button === 0) { if (G.st.briefing) { rangeGo(); return; } G.fireEdge = true; }
+  if (e.button === 0) {
+    if (G.st.briefing) { rangeGo(); return; }
+    if (atLadder()) { G.useEdge = true; return; }           // click grabs a ladder (user 2026-12-03: "a ladder ... you can click to grab")
+    G.fireEdge = true;
+  }
   if (e.button === 2) G.ads = true;
 });
 addEventListener("mouseup", e => { if (e.button === 2) G.ads = false; });
@@ -192,8 +219,10 @@ addEventListener("keydown", e => {
   if (e.code === "Backspace") { start(false); return; }
   if (e.code === "Tab") { G.briefOff = !G.briefOff; $("#brief").dataset.key = ""; }
   if (G.paused) return;
-  if (e.code === "KeyE" && !G.st.gun) stagePickup(G.st, G.pl);      // E picks up; with the gun in hand it leans
+  if (e.code === "KeyE" && atLadder()) G.useEdge = true;            // E grabs a ladder...
+  else if (e.code === "KeyE" && !G.st.gun) stagePickup(G.st, G.pl);      // ...picks up; with the gun in hand it leans
   if (e.code === "KeyR") stageReload(G.st);
+  if (e.code === "KeyM" && SEASON.mode === "music") { SEASON.muted = !SEASON.muted; hint(SEASON.muted ? "Music off (M)" : "Music on (M)", 1.2); }
   const d = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
   if (d >= 0) stageDrillKey(G.st, d);
 });
@@ -206,8 +235,8 @@ function playerInput() {
   const inp = { fwd: (k("KeyW") ? 1 : 0) - (k("KeyS") ? 1 : 0), right: (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0),
     jump: k("Space"), jumpPressed: G.jumpEdge, slide: k("ControlLeft") || k("ControlRight") || k("KeyC"),
     sprint: !!G.sprint, yaw: G.pl.yaw,
-    ads: (G.ads || k("KeyF")) && !!G.st.gun };
-  G.jumpEdge = false;
+    ads: (G.ads || k("KeyF")) && !!G.st.gun, use: G.useEdge };
+  G.jumpEdge = false; G.useEdge = false;
   return inp;
 }
 
@@ -245,7 +274,7 @@ function fire() {
     const bay = R.bays[r.bay];
     if (r.hit === "right") {
       const p = G.course.positions[r.bay].plates[r.plate];
-      shatter(p, p.nx, 0xd9221a);
+      shatter(p, { x: p.nx, z: p.nz || 0 }, 0xd9221a);
       for (const pp of bay.plates) pp.pop = 0.6;
       hitmark("crit");
     } else if (r.hit === "wrong" || r.hit === "dead") {
@@ -253,12 +282,12 @@ function fire() {
     } else if (r.hit === "hit") {
       // The right plate, not down yet: sparks, it rocks, a crit marker.
       const p = G.course.positions[r.bay].plates[r.plate];
-      shatter(p, p.nx, 0xd9221a, 6);
+      shatter(p, { x: p.nx, z: p.nz || 0 }, 0xd9221a, 6);
       bay.plates[r.plate].swv += 10; hitmark("crit");
     } else if (r.hit === "step") {
       // An order question: this one was next. It rocks back and shows its number.
       const p = G.course.positions[r.bay].plates[r.plate];
-      shatter(p, p.nx, 0xd9221a, 10);
+      shatter(p, { x: p.nx, z: p.nz || 0 }, 0xd9221a, 10);
       bay.plates[r.plate].swv += 12; hitmark("crit");
     } else if (r.hit === "outside") {
       bay.plates[r.plate].swv += 5; hitmark("no"); hint("Doesn't count: feet in the box", 1.4);
@@ -271,6 +300,8 @@ const platePos = (b, i) => { const p = G.course.positions[b] && G.course.positio
 
 // --------------------------------------------------------------------------------------- HUD
 let hintUntil = 0;
+// At the foot of a ladder (in reach, not on it yet).
+const atLadder = () => !!(G.pl && !G.pl.ladder && G.course && ladderInReach(G.pl, G.course.ladders));
 function hint(text, secs) { $("#hint").textContent = text; hintUntil = G.now + secs; }
 function popup(text, cls) {
   const p = $("#popup");
@@ -353,12 +384,16 @@ function drainEvents() {
   for (const e of G.pl.events.splice(0)) {
     camEvent(G.cam, e, e === "land" ? G.landV || 0 : 0);
     if (e === "jump") SFX.jump();
-    if (e === "land") SFX.land();
+    if (e === "land") SFX.land(surfaceOf(G.pl));
     if (e === "slide") SFX.slide();
+    if (e === "dropslide") { SFX.land(surfaceOf(G.pl)); SFX.slide(); }
     if (e === "vault" || e === "mantle") SFX.vault();
     if (e === "wallrun") SFX.wallrun();
-    if (e === "walljump") SFX.jump();
+    if (e === "walljump" || e === "climbkick") SFX.jump();
+    if (e === "wallclimb") SFX.step(12, "roof");
     if (e === "respawn") hint("Fell. Back on the last platform.", 1.5);
+    if (e === "ladder") { SFX.pickup(); hint("W to climb · Space lets go", 1.6); }
+    if (e === "rung") SFX.step(3, "metal");
   }
   for (const e of G.st.events.splice(0)) {
     if (e.kind === "beep") SFX.beep();
@@ -377,8 +412,8 @@ function drainEvents() {
       else if (/Rack|Release/.test(e.step)) SFX.rack();
       else SFX.drop();
     }
-    if (e.kind === "bay") { SFX.bay(); drawBays(); if (!G.st.done) hint("Bay cleared. Move!", 1.6); }
-    if (e.kind === "done") { SFX.done(); setTimeout(results, 900); }
+    if (e.kind === "bay") { SFX.bay(); xmasEvent("bay"); drawBays(); if (!G.st.done) hint("Bay cleared. Move!", 1.6); }
+    if (e.kind === "done") { SFX.done(); xmasEvent("done"); setTimeout(results, 900); }
   }
 }
 
@@ -399,6 +434,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (ts - (G.last || ts)) / 1000);
   G.last = ts;
+  xmasTick();
   if (!G.playing || !R.ready) return;
   G.now += dt;
   if (!G.paused) {
@@ -414,6 +450,11 @@ function frame(ts) {
       const frozen = (!G.st.running && !G.st.done) || G.st.briefing;      // standing at the start until the beep
       let inp = G.bot ? botInput(G.bot, G.pl) : playerInput();
       if (G.bot) G.pl.yaw = inp.yaw;
+      if (G.pl.turnTo != null && !G.bot) {        // a kick off a wall climb turns you round (~0.2 s)
+        let d = G.pl.turnTo - G.pl.yaw; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+        const st = Math.PI / 0.2 * CFG.TICK;
+        if (Math.abs(d) <= st) { G.pl.yaw = G.pl.turnTo; G.pl.turnTo = null; } else { G.pl.yaw += Math.sign(d) * st; inp.yaw = G.pl.yaw; }
+      } else G.pl.turnTo = null;
       if (frozen) inp = { fwd: 0, right: 0, jump: false, jumpPressed: false, slide: false, yaw: G.pl.yaw };
       const vy0 = G.pl.vel.y, g0 = G.pl.onGround;
       stepPlayer(G.pl, inp, G.course.boxes, CFG.TICK);
@@ -421,7 +462,7 @@ function frame(ts) {
       G.lastInp = inp;
       if (G.pl.pos.y < CFG.FALL_Y + (G.pl.lastPlat ? G.pl.lastPlat.max[1] : 0)) { if (G.st.mode === "range") spawnInBay(); else respawn(G.pl, G.course.spawn); G.st.falls++; }
       stageTick(G.st, CFG.TICK);
-      if (G.st.running && G.st.mode === "course") ghostRecord(G.ghostRec, G.st.t, G.pl.pos, G.pl.yaw);
+      if (G.st.running && G.st.mode === "course") ghostRecord(G.ghostRec, G.st.t, G.pl.pos, G.pl.yaw, poseOf(G.pl));
     }
     G.adsK += (((G.ads || G.keys.has("KeyF")) && G.st.gun ? 1 : 0) - G.adsK) * Math.min(1, dt * 14);
     G.kick *= Math.exp(-dt * 12);
@@ -437,6 +478,11 @@ function frame(ts) {
     G.leanK += (allow - G.leanK) * Math.min(1, dt * 12);
     if (Math.abs(G.leanK) > Math.abs(allow) + 0.02 && Math.sign(allow) !== -Math.sign(G.leanK)) G.leanK = allow || G.leanK * 0.5;
     drainEvents();
+    // The bail-out: in the pit, point at the ladder; at its foot, say how.
+    const lp = G.pl.lastPlat;
+    if (lp && lp.pit && G.pitHint !== lp && G.pl.onGround) { G.pitHint = lp; hint("Missed it. Ladder at the far end: slower, but you're through.", 2.4); }
+    if (lp && !lp.pit) G.pitHint = null;
+    if (atLadder()) hint("E / click: grab the ladder", 0.15);
   }
   const hs = Math.hypot(G.pl.vel.x, G.pl.vel.z);
   const footfall = !G.paused && camUpdate(G.cam, G.pl, G.lastInp, dt, !!G.bot);
@@ -450,16 +496,50 @@ function frame(ts) {
   drawn.pos = { x: pp.x + (G.pl.pos.x - pp.x) * a, y: pp.y + (G.pl.pos.y - pp.y) * a, z: pp.z + (G.pl.pos.z - pp.z) * a };
   if (Math.hypot(drawn.pos.x - G.pl.pos.x, drawn.pos.y - G.pl.pos.y, drawn.pos.z - G.pl.pos.z) > 2) drawn.pos = G.pl.pos;   // a respawn
   autoRes(dt);
-  renderFrame(drawn, G.st, { ads: G.adsK, kick: G.kick, cam: G.cam.out, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - 5]))) : null }, dt);
+  { // speed lines: in from a sprint-and-a-bit, full at the cap; they shimmer (a random turn, ~30 times a second).
+    // Hidden outright (display none) when off, so the layer isn't composited at all.
+    const el = G.speedEl || (G.speedEl = speedLinesInit()), k = Math.max(0, Math.min(1, (hs - 10) / (CFG.SPEED_CAP - 10)));
+    const op = k * 0.9 * (1 - G.adsK) * (G.camK > 0 ? 1 : 0);
+    if (el) {
+      const on = op > 0.01;
+      if (on !== G.speedOn) { el.style.display = on ? "block" : "none"; G.speedOn = on; }
+      if (on) {
+        el.style.opacity = op.toFixed(2);
+        if ((G.speedTick = (G.speedTick || 0) + 1) % 2 === 0) el.style.transform = "rotate(" + (Math.random() * 6).toFixed(1) + "deg) scale(" + (1.05 - k * 0.05).toFixed(3) + ")";
+      }
+    }
+  }
+  renderFrame(drawn, G.st, { ads: G.adsK, kick: G.kick, cam: G.cam.out, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - GS]))) : null }, dt);
   // Footsteps every stride on the ground; wind with speed; the ears ride the camera.
   if (!G.paused) {
-    if (footfall) SFX.step(hs);
+    if (footfall) { SFX.step(hs, surfaceOf(G.pl)); xmasStep(hs); }
     audioWind(G.paused ? 0 : hs, !G.pl.onGround);
   } else audioWind(0, false);
   audioListener(R.camera);
   hud();
 }
 requestAnimationFrame(frame);
+
+// The speed-line image, drawn once: thin dark streaks out from the centre, clear in the middle.
+function speedLinesInit() {
+  const el = document.getElementById("speedlines");
+  if (!el) return null;
+  const N = 512, c = document.createElement("canvas"); c.width = c.height = N;
+  const x = c.getContext("2d"), m = N / 2;
+  const rng = mulberry(91);
+  for (let a = 0; a < Math.PI * 2; a += Math.PI / 68) {
+    const t = a + rng() * 0.03, w = 0.004 + rng() * 0.006, r0 = m * (0.42 + rng() * 0.2);
+    const g = x.createRadialGradient(m, m, r0, m, m, m * 1.42);
+    const al = 0.3 + rng() * 0.3;
+    g.addColorStop(0, "rgba(30,30,34,0)"); g.addColorStop(0.35, "rgba(30,30,34," + al + ")"); g.addColorStop(1, "rgba(30,30,34," + al + ")");
+    x.fillStyle = g;
+    x.beginPath(); x.moveTo(m + Math.cos(t) * r0, m + Math.sin(t) * r0);
+    x.lineTo(m + Math.cos(t - w) * m * 1.5, m + Math.sin(t - w) * m * 1.5); x.lineTo(m + Math.cos(t + w) * m * 1.5, m + Math.sin(t + w) * m * 1.5);
+    x.closePath(); x.fill();
+  }
+  el.style.backgroundImage = "url(" + c.toDataURL() + ")";
+  return el;
+}
 
 // ----------------------------------------------------------------------------------- results
 async function results() {
@@ -473,9 +553,46 @@ async function results() {
     pb = r.best ? (r.prev ? ` · <b class="pb">New best</b> (was ${r.prev.total.toFixed(2)})` : ` · <b class="pb">First run on it</b>: your ghost races you next time`) : ` · best ${r.prev.total.toFixed(2)} (+${(total - r.prev.total).toFixed(2)})`;
   }
   $("#res-total").textContent = total.toFixed(2) + " s";
+  boardAfterRun(st.done && !BOT && RUN.stage.key && RUN.key === RUN.stage.key && st.mode === "course" ? { total, t: st.t, pen: st.penalties, ghost: G.ghostRec.s.slice() } : null);
   $("#res-split").innerHTML = esc(RUN.stage.label) + " · " + (st.mode === "range" ? "Range · " : "") + `${st.t.toFixed(2)} s on the clock + ${st.penalties} s penalties · ${st.log.reduce((n, e) => n + e.wrong.length, 0)} no-shoots · ${st.falls} falls` + pb;
   drawLog();
   show("#results");
+}
+// The online board under your time: post this run if it's quicker than what you last posted here, then
+// show the top of the board. No name yet: ask for one first (the run waits).
+async function boardAfterRun(run) {
+  const el = $("#board"), RUN = G.run, stage = RUN.stage.key;
+  if (!stage) { el.classList.add("hidden"); return; }
+  el.classList.remove("hidden");
+  const head = (RUN.stage.kind === "weekly" ? "This week's" : "Today's") + " board";
+  const draw = (b, note = "") => {
+    if (!b || !b.ok) { el.innerHTML = `<h3>${head}</h3><p class="dim">${note || "Can't reach the board (offline?). Your best is kept in this browser."}</p>`; return; }
+    const rows = b.top.slice(0, 10);
+    if (b.you && b.you.rank > 10) rows.push({ rank: b.you.rank, name: BoardNet.name(), total: b.you.total, me: true, gap: true });
+    el.innerHTML = `<h3>${head} <small>${b.n} ${b.n === 1 ? "runner" : "runners"}${b.you ? " · you're " + ordinal(b.you.rank) : ""}</small></h3>${note ? `<p class="dim">${note}</p>` : ""}
+      <table>${rows.map(r => `<tr class="${r.me ? "me" : ""}${r.gap ? " gap" : ""}"><td>${r.rank}</td><td>${esc(r.name)}</td><td>${r.total.toFixed(2)} s</td><td class="dim">${r.pen ? r.t.toFixed(2) + " + " + r.pen : ""}</td></tr>`).join("") || `<tr><td class="dim">No runs yet.</td></tr>`}</table>
+      <p class="dim small"><a href="#" id="board-rename">Change my name</a> (shows from your next posted run).</p>`;
+    const rn = $("#board-rename"); if (rn) rn.onclick = e => { e.preventDefault(); askName(null, BoardNet.name()); };
+  };
+  const send = async () => {
+    let note = "";
+    if (run && BoardNet.needsPost(stage, run.total)) {
+      el.innerHTML = `<h3>${head}</h3><p class="dim">Posting your run…</p>`;
+      const res = await BoardNet.post(stage, run, run.ghost).catch(() => null);
+      if (res && !res.ok) note = "The board didn't take that run: " + esc(res.why || "?");
+      else if (res && res.best) note = "Posted: " + ordinal(res.rank) + " of " + res.n + ".";
+      BoardNet.forget(stage);
+    }
+    draw(await BoardNet.top(stage).catch(() => null), note);
+  };
+  const askName = (r, cur = "") => {
+    el.innerHTML = `<h3>${head}</h3><p>Name for the board <input id="board-name" maxlength="16" placeholder="your name" value="${esc(cur)}"> <button id="board-go" class="go">${r ? "Post my time" : "Save"}</button> <span class="dim small">shown to everyone; no account</span></p>`;
+    const inp = $("#board-name"), go = () => { const n = inp.value.replace(/[<>&"'`\\]/g, "").trim().slice(0, 16); if (!n) return inp.focus(); BoardNet.name(n); send(); };
+    $("#board-go").onclick = go;
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") go(); };
+    inp.focus();
+  };
+  if (run && !BoardNet.name()) askName(run); else send();
 }
 function drawLog() {
   $("#res-log").innerHTML = G.st.log.map(e => {

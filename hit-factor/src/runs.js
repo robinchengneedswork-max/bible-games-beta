@@ -5,11 +5,21 @@
 // on the same day / ISO week, and the rules are fixed (RANKED) so the questions match too. "Free" is the
 // old menu: any seed, any settings.
 //
-// Ghost: your best run on a stage, sampled at GHOST_HZ (stage clock, x y z yaw), replayed as a figure
-// running beside you. Kept per stage key in localStorage, the newest MAX_GHOSTS stages only.
+// Ghost: your best run on a stage, sampled at GHOST_HZ (stage clock, x y z yaw pose), replayed as a
+// figure running beside you. pose (user 2026-12-03: "a couple of basic poses for the ghost"): GHOST_POSE. Kept per stage key in localStorage, the newest MAX_GHOSTS stages only.
 
 const RANKED = { scope: "all", reloads: "mixed", chapters: false, order: true, mode: "course" };
-const GHOST_HZ = 20, MAX_GHOSTS = 12;
+const GHOST_HZ = 20, MAX_GHOSTS = 12, GS = 6;   // GS: numbers per sample
+const GHOST_POSE = { run: 0, slide: 1, crouch: 2, wallL: 3, wallR: 4, air: 5, ladder: 6, mantle: 7 };
+// The pose of a player body right now (physics.js fields).
+function poseOf(pl) {
+  if (pl.ladder || pl.climb) return GHOST_POSE.ladder;
+  if (pl.mantle) return GHOST_POSE.mantle;
+  if (pl.wall) return pl.wall.n.x * Math.cos(pl.yaw) - pl.wall.n.z * Math.sin(pl.yaw) > 0 ? GHOST_POSE.wallL : GHOST_POSE.wallR;   // the wall's normal points to your right: the wall is on your left
+  if (pl.sliding) return GHOST_POSE.slide;
+  if (!pl.onGround) return GHOST_POSE.air;
+  return pl.crouched ? GHOST_POSE.crouch : GHOST_POSE.run;
+}
 
 function fnv(s) {
   let h = 2166136261;
@@ -55,27 +65,32 @@ const rulesKey = (seed, r) => [seed, r.scope, r.reloads, r.chapters ? 1 : 0, r.o
 // ---------------------------------------------------------------- ghosts
 function createGhostRec() { return { s: [], next: 0 }; }
 // Called each physics tick while the clock runs; keeps one sample per 1/GHOST_HZ s of stage clock.
-function ghostRecord(rec, t, pos, yaw) {
+function ghostRecord(rec, t, pos, yaw, pose = 0) {
   if (t < rec.next) return;
   rec.next = Math.max(rec.next + 1 / GHOST_HZ, t - 0.5 / GHOST_HZ);   // on the beat (t + step drifts a tick late every time)
-  rec.s.push(+t.toFixed(3), +pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2), +yaw.toFixed(2));
+  rec.s.push(+t.toFixed(3), +pos.x.toFixed(2), +pos.y.toFixed(2), +pos.z.toFixed(2), +yaw.toFixed(2), pose);
 }
 // Where the ghost is at stage time t (interpolated), or null before its first / after its last sample.
+// Also its pose (the earlier sample's) and its speed over the ground and up (for the run / climb cycle).
 function ghostAt(s, t) {
-  const n = s.length / 5;
-  if (n < 2 || t < s[0] || t > s[(n - 1) * 5]) return null;
+  const n = s.length / GS;
+  if (n < 2 || t < s[0] || t > s[(n - 1) * GS]) return null;
   let lo = 0, hi = n - 1;
-  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (s[m * 5] <= t) lo = m; else hi = m; }
-  const a = lo * 5, b = hi * 5, k = (t - s[a]) / Math.max(1e-6, s[b] - s[a]);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (s[m * GS] <= t) lo = m; else hi = m; }
+  const a = lo * GS, b = hi * GS, k = (t - s[a]) / Math.max(1e-6, s[b] - s[a]);
   const L = (i) => s[a + i] + (s[b + i] - s[a + i]) * k;
   let dy = s[b + 4] - s[a + 4];
   if (dy > Math.PI) dy -= 2 * Math.PI; else if (dy < -Math.PI) dy += 2 * Math.PI;
   const jump = Math.hypot(s[b + 1] - s[a + 1], s[b + 2] - s[a + 2], s[b + 3] - s[a + 3]) > 6;   // a respawn: no sliding through the air
-  return jump ? { x: s[a + 1], y: s[a + 2], z: s[a + 3], yaw: s[a + 4] } : { x: L(1), y: L(2), z: L(3), yaw: s[a + 4] + dy * k };
+  const dt = Math.max(1e-3, s[b] - s[a]), pose = s[a + 5];
+  if (jump) return { x: s[a + 1], y: s[a + 2], z: s[a + 3], yaw: s[a + 4], pose, speed: 0, vy: 0 };
+  return { x: L(1), y: L(2), z: L(3), yaw: s[a + 4] + dy * k, pose, speed: Math.hypot(s[b + 1] - s[a + 1], s[b + 3] - s[a + 3]) / dt, vy: (s[b + 2] - s[a + 2]) / dt };
 }
 
 // ---------------------------------------------------------------- bests (storage: getItem / setItem)
-const BEST_KEY = "hitfactor.bests", GHOST_KEY = "hitfactor.ghosts";
+// v2 (2026-12-03): the course generator changed (chains, ladders) and ghosts gained a pose, so older
+// bests and ghosts are for courses that no longer exist: new keys, a fresh start.
+const BEST_KEY = "hitfactor.bests3", GHOST_KEY = "hitfactor.ghosts3";
 function readJson(storage, k, d) { try { return JSON.parse(storage.getItem(k) || "null") || d; } catch (e) { return d; } }
 function bestFor(storage, key) { return readJson(storage, BEST_KEY, {})[key] || null; }
 function ghostFor(storage, key) { const g = readJson(storage, GHOST_KEY, {})[key]; return g ? g.s : null; }

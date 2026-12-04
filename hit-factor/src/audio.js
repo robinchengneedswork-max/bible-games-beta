@@ -10,7 +10,6 @@ let AC = null, MASTER = null, ECHO = null;
 const BUF = {};
 const SAMPLES = {
   shot: ["shot-ppq.wav", "shot-1911.wav"], shotFar: ["shot-ppq-far.wav"],
-  step: ["footstep00.ogg", "footstep01.ogg", "footstep02.ogg", "footstep03.ogg", "footstep04.ogg", "footstep05.ogg", "footstep06.ogg", "footstep07.ogg", "footstep08.ogg", "footstep09.ogg"],
   click: ["metalClick.ogg"], latch: ["metalLatch.ogg"], pot: ["metalPot1.ogg", "metalPot2.ogg", "metalPot3.ogg"],
   belt: ["beltHandle1.ogg", "beltHandle2.ogg"], cloth: ["cloth1.ogg", "cloth2.ogg", "cloth3.ogg"], thud: ["dropLeather.ogg"],
 };
@@ -107,47 +106,129 @@ function tone(freq, dur, gain, type = "sine", at = 0, slide = 0) {
   o.connect(g).connect(MASTER); o.start(t); o.stop(t + dur + 0.02);
 }
 
+// Footsteps (user 2026-12-04: the Kenney RPG steps "sound like Unturned" - leather boots on wood). Now
+// synthesised trainers on a roof: a soft heel thump (low noise + a 70-95 Hz body), then 25-45 ms later a
+// short gritty toe scuff (band-passed noise, brighter at speed). Feet alternate a little left/right. The
+// surface you're on adds its own voice: a container booms hollow, an I-beam rings tight and metallic.
+// One shared noise buffer, read from a random offset: no allocation per step.
+let NOISE = null, FOOT = 1;
+function noiseBuf() {
+  if (!NOISE) { const n = AC.sampleRate * 2; NOISE = AC.createBuffer(1, n, AC.sampleRate); const d = NOISE.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; }
+  return NOISE;
+}
+function burst(bus, t, dur, gain, type, freq, q = 0.7) {
+  const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  src.buffer = noiseBuf(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(bus);
+  src.start(t, Math.random() * 1.5, dur + 0.02);
+}
+function partial(bus, t, freq, dur, gain, slide = 1) {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.frequency.setValueAtTime(freq, t); if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(gain, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g).connect(bus); o.start(t); o.stop(t + dur + 0.03);
+}
+// k: 0..1 how hard (speed or a landing); surface: "roof" | "container" | "metal".
+function footstep(k, surface = "roof", heavy = false) {
+  if (!AC) return;
+  const t = AC.currentTime, bus = AC.createGain(), pan = AC.createStereoPanner ? AC.createStereoPanner() : null;
+  FOOT = -FOOT;
+  bus.gain.value = (heavy ? 0.55 : 0.16 + 0.2 * k) * (0.9 + Math.random() * 0.2);
+  if (pan) { pan.pan.value = FOOT * 0.12; bus.connect(pan).connect(MASTER); } else bus.connect(MASTER);
+  const j = () => 1 + (Math.random() - 0.5) * 0.16;
+  // heel
+  burst(bus, t, heavy ? 0.09 : 0.045, 0.9, "lowpass", (heavy ? 260 : 340) * j());
+  partial(bus, t, (heavy ? 70 : 88) * j(), heavy ? 0.14 : 0.07, heavy ? 0.9 : 0.5, 0.7);
+  // toe scuff: grit on the roof's concrete
+  const dt = heavy ? 0.03 : 0.045 - 0.02 * k;
+  burst(bus, t + dt, 0.03 + 0.02 * k, 0.22 + 0.25 * k, "bandpass", (2200 + 1600 * k) * j(), 1.1);
+  if (k > 0.5 || heavy) burst(bus, t + dt + 0.012, 0.025, 0.12, "highpass", 5000 * j(), 0.5);   // a fleck of grit at a run
+  if (surface === "container") {     // hollow corrugated box under you
+    partial(bus, t, 62 * j(), heavy ? 0.35 : 0.22, heavy ? 0.8 : 0.45, 0.85);
+    burst(bus, t, 0.12, 0.35, "bandpass", 180 * j(), 3);
+    partial(bus, t + 0.002, 410 * j(), 0.08, 0.06);
+  } else if (surface === "metal") {  // an I-beam: tight, ringing
+    for (const [f, g, d] of [[520, 0.12, 0.16], [1270, 0.07, 0.12], [2310, 0.04, 0.08]]) partial(bus, t, f * j(), (heavy ? 1.6 : 1) * d, g);
+  }
+}
+// What's underfoot: the last platform you stood on.
+function surfaceOf(pl) {
+  const b = pl && pl.lastPlat;
+  return !b ? "roof" : b.kind === "container" ? "container" : b.kind === "beam" ? "metal" : "roof";
+}
+
 // Struck steel: a handful of inharmonic partials (a flat plate's modes), each ringing down, the low ones
 // longest. Placed at the plate (HRTF), with the range echo. This is the "ding".
-const PLATE_MODES = [[1, 1, 1], [2.32, 0.5, 0.7], [4.25, 0.3, 0.45], [6.63, 0.16, 0.3]];   // ratio, level, decay share
-function ring(at, f0, gain, dur) {
+const PLATE_MODES = [[1, 1, 1], [2.32, 0.45, 0.6], [4.25, 0.22, 0.35], [6.63, 0.1, 0.22]];   // ratio, level, decay share
+// (user 2026-12-03: "less dingy"): a bullet's smack (a short noise burst) leads, the modes ring under a low-pass
+// so it reads as a heavy steel plate down range, not a bell. dull 0..1 deadens it further (a no-shoot).
+function ring(at, f0, gain, dur, dull = 0) {
   if (!AC) return;
-  const t = AC.currentTime, bus = AC.createGain();
+  const t = AC.currentTime, bus = AC.createGain(), lp = AC.createBiquadFilter();
   bus.gain.value = gain;
-  let out = bus;
+  lp.type = "lowpass"; lp.frequency.value = f0 * (3.2 - dull * 1.8); lp.Q.value = 0.4;
+  bus.connect(lp);
+  let out = lp;
   if (at) {
     const p = AC.createPanner();
     Object.assign(p, { panningModel: "HRTF", distanceModel: "inverse", refDistance: 8, rolloffFactor: 0.6 });
     setParam(p, "positionX", at.x); setParam(p, "positionY", at.y); setParam(p, "positionZ", at.z);
-    out = bus.connect(p);
+    out = lp.connect(p);
   }
   out.connect(MASTER);
-  const s = AC.createGain(); s.gain.value = 0.35; out.connect(s).connect(ECHO);
+  const e = AC.createGain(); e.gain.value = 0.35; out.connect(e).connect(ECHO);
+  const n = Math.floor(AC.sampleRate * 0.05), nb = AC.createBuffer(1, n, AC.sampleRate), nd = nb.getChannelData(0);
+  for (let i = 0; i < n; i++) nd[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+  const ns = AC.createBufferSource(), nf = AC.createBiquadFilter(), ng = AC.createGain();
+  ns.buffer = nb; nf.type = "bandpass"; nf.frequency.value = f0 * 1.5; nf.Q.value = 0.7; ng.gain.value = 1.6;
+  ns.connect(nf).connect(ng).connect(bus); ns.start(t);
+  dur *= 1 - dull * 0.5;
   for (const [r, lvl, dec] of PLATE_MODES) {
     const o = AC.createOscillator(), g = AC.createGain(), d = dur * dec;
     o.type = "sine"; o.frequency.value = f0 * r * (1 + (Math.random() - 0.5) * 0.01);
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(lvl, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(lvl * 0.7, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
     o.connect(g).connect(bus); o.start(t); o.stop(t + d + 0.05);
   }
 }
 
-// Wind: two seconds of noise on loop through a band-pass; speed opens it up and brings it in.
+// Wind (user 2026-12-03: the old one was "staticky ... and kind of loud that blocks everything out"; wanted
+// "whooshy like wind"). Now: soft rumbly noise through two resonant band-passes, one each side, whose
+// pitch and level wander in slow gusts; speed raises the pitch and opens it up. No hiss on top (a low-pass
+// at 1.4 kHz) and quiet: it sits under the footsteps and the steel, never over them.
 let WIND = null;
 function startWind() {
-  const n = AC.sampleRate * 2, buf = AC.createBuffer(1, n, AC.sampleRate), d = buf.getChannelData(0);
-  let b = 0;
-  for (let i = 0; i < n; i++) { b = 0.985 * b + (Math.random() * 2 - 1) * 0.12; d[i] = b; }
-  const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
-  src.buffer = buf; src.loop = true; f.type = "bandpass"; f.Q.value = 0.6; f.frequency.value = 400; g.gain.value = 0;
-  src.connect(f).connect(g).connect(MASTER); src.start();
-  WIND = { f, g };
+  const n = AC.sampleRate * 4, buf = AC.createBuffer(1, n, AC.sampleRate), d = buf.getChannelData(0);
+  let b0 = 0, b1 = 0;
+  for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; b0 = 0.995 * b0 + w * 0.06; b1 = 0.9 * b1 + w * 0.2; d[i] = b0 * 0.8 + b1 * 0.25; }
+  // fade the loop seam
+  for (let i = 0; i < 2000; i++) { const k = i / 2000; d[i] *= k; d[n - 1 - i] *= k; }
+  const lp = AC.createBiquadFilter(), g = AC.createGain();
+  lp.type = "lowpass"; lp.frequency.value = 1400; lp.Q.value = 0.3; g.gain.value = 0;
+  lp.connect(g).connect(MASTER);
+  const sides = [-1, 1].map((pan, i) => {
+    const src = AC.createBufferSource(), f = AC.createBiquadFilter(), sg = AC.createGain();
+    src.buffer = buf; src.loop = true; src.playbackRate.value = i ? 1.07 : 0.93;
+    f.type = "bandpass"; f.Q.value = 2.2; f.frequency.value = 300; sg.gain.value = 0.5;
+    let node = src.connect(f).connect(sg);
+    if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = pan * 0.6; node = node.connect(p); }
+    node.connect(lp); src.start(0, i * 1.7);
+    return { f, sg, gust: Math.random(), v: 0 };
+  });
+  WIND = { g, sides };
 }
-// speed m/s; airborne adds a little rush.
+// speed m/s; airborne adds a little rush. Called every frame.
 function audioWind(speed, air) {
   if (!WIND) return;
-  const k = Math.max(0, Math.min(1, (speed - 3) / 10)), t = AC.currentTime;
-  WIND.g.gain.setTargetAtTime(k * k * 0.5 + (air ? 0.05 : 0), t, 0.15);
-  WIND.f.frequency.setTargetAtTime(300 + k * 1500, t, 0.2);
+  const k = Math.max(0, Math.min(1, (speed - 4.5) / 9)), t = AC.currentTime;
+  WIND.g.gain.setTargetAtTime(k * k * 0.16 + (air && k > 0 ? 0.02 : 0), t, 0.25);
+  for (const sd of WIND.sides) {
+    // a gust: a slow random walk 0..1 (each side its own)
+    sd.v += (Math.random() - 0.5) * 0.04 - (sd.gust - 0.5) * 0.002; sd.v *= 0.97;
+    sd.gust = Math.max(0, Math.min(1, sd.gust + sd.v * 0.05));
+    sd.f.frequency.setTargetAtTime(220 + k * 520 + sd.gust * 260, t, 0.3);
+    sd.sg.gain.setTargetAtTime(0.3 + sd.gust * 0.7, t, 0.3);
+  }
 }
 
 const SFX = {
@@ -159,8 +240,10 @@ const SFX = {
   },
   // Hit markers: the right plate gets a bright two-note ding (the "crit"), a wrong one a dull tick.
   hitmark(kind) {
-    if (kind === "crit") { tone(1568, 0.45, 0.2, "sine"); tone(3136, 0.2, 0.05, "sine"); }   // a clean G6 ding, in your head
-    else tone(520, 0.06, 0.1, "triangle");
+    // (user 2026-12-03: "still kind of arcadey ... less dingy"): no musical ding any more - a short dry tick
+    // in your head that says "that counted", the steel itself does the rest.
+    if (kind === "crit") { noise(0.025, 0.22, 3200, "bandpass"); tone(180, 0.05, 0.12, "sine", 0, 0.6); }
+    else noise(0.02, 0.1, 900, "bandpass");
   },
   // Bullet time: a falling whoosh in, a rising one out.
   btStart() { tone(900, 0.45, 0.16, "triangle", 0, 0.13); tone(55, 0.6, 0.25, "sine"); },
@@ -168,12 +251,12 @@ const SFX = {
   brass() { if (!play("click", { gain: 0.18, rate: 3.2, delay: 0.38 + Math.random() * 0.1 })) tone(6200, 0.03, 0.05, "sine", 0.4); },
   click() { if (!play("click", { gain: 0.7, rate: 1.4 })) tone(2400, 0.02, 0.25, "square"); },
   // The right plate: steel ring at the plate, plus the shatter.
-  right(at) { play("pot", { at, gain: 0.5, rate: 1.1, jitter: 0.05, lp: 3000 }); ring(at, 880 * (1 + (Math.random() - 0.5) * 0.04), 0.5, 1.3); },
+  right(at) { play("pot", { at, gain: 0.5, rate: 1.1, jitter: 0.05, lp: 3000 }); ring(at, 520 * (1 + (Math.random() - 0.5) * 0.06), 0.55, 0.9); },
   // An order question's plate in its turn: the steel rings a step higher each time (1, 2, 3 ... then the
   // full ring on the last).
-  seqHit(at, n) { ring(at, 660 * Math.pow(1.26, n - 1), 0.45, 0.8); },
+  seqHit(at, n) { ring(at, 440 * Math.pow(1.12, n - 1), 0.45, 0.6); },
   // A no-shoot: a dull clank at the plate and a low warning.
-  wrong(at) { ring(at, 330, 0.45, 0.35); play("pot", { at, gain: 0.8, rate: 0.55, lp: 1500 }); tone(140, 0.4, 0.2, "sawtooth", 0.08, 0.8); },
+  wrong(at) { ring(at, 300, 0.5, 0.35, 1); play("pot", { at, gain: 0.8, rate: 0.55, lp: 1500 }); tone(110, 0.3, 0.14, "triangle", 0.06, 0.8); },
   impact(at) { if (!play("thud", { at, gain: 0.5, rate: 1.6, jitter: 0.1 })) noise(0.06, 0.25, 1200); },
   magIn() { if (!play("click", { gain: 0.9, rate: 0.9 })) { tone(1400, 0.03, 0.3, "square"); noise(0.04, 0.3, 2500); } },
   seat() { if (!play("latch", { gain: 0.9, rate: 1.2 })) { tone(220, 0.06, 0.4, "triangle"); noise(0.03, 0.4, 1500); } },
@@ -183,12 +266,12 @@ const SFX = {
   pickup() { if (!play("belt", { gain: 0.8 })) noise(0.06, 0.3, 1800); },
   beep() { tone(2100, 0.45, 0.35, "square"); },
   tick() { tone(1000, 0.06, 0.15, "square"); },
-  step(speed) { if (!play("step", { gain: 0.1 + Math.min(0.12, speed / 70), rate: 0.68, jitter: 0.05, lp: 850 })) noise(0.05, 0.08, 300); },
+  step(speed, surface) { footstep(Math.max(0, Math.min(1, (speed - 3) / 9)), surface); },
   jump() { if (!play("cloth", { gain: 0.6, rate: 1.2, jitter: 0.1 })) noise(0.12, 0.12, 600); },
-  land() { play("step", { gain: 0.3, rate: 0.6, lp: 700 }); if (!play("thud", { gain: 0.4, rate: 0.8, lp: 900 })) noise(0.08, 0.2, 250); },
+  land(surface) { footstep(1, surface, true); play("cloth", { gain: 0.25, rate: 0.9, jitter: 0.1, lp: 2500 }); },
   slide() { play("cloth", { gain: 0.8, rate: 0.7 }); noise(0.5, 0.16, 1100, "bandpass"); },
   vault() { if (!play("cloth", { gain: 0.7, rate: 1.0 })) noise(0.1, 0.15, 900); },
   wallrun() { play("cloth", { gain: 0.7, rate: 0.8 }); noise(0.6, 0.1, 700, "bandpass"); },
-  bay() { [1320, 1760].forEach((f, i) => tone(f, 0.35, 0.15, "sine", i * 0.1)); },
+  bay() { tone(196, 0.5, 0.18, "sine", 0, 0.7); noise(0.3, 0.08, 500, "lowpass"); },   // a low "done" thump, not a chime
   done() { [0, 0.18, 0.36].forEach(t => tone(2100, 0.14, 0.3, "square", t)); },
 };

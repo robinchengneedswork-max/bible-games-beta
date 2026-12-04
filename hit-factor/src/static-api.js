@@ -415,6 +415,7 @@ module.exports = { buildStage, menu, shortQuestions, isChapterQ, orderQuestions,
   const KEY = "hitfactor.flags";
   const readFlags = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch (e) { return []; } };
   return {
+    scoresUrl: "/api/hit-factor-scores",
     async get(p) {
       const url = new URL(p, location.href), q = url.searchParams, bank = await bankP;
       if (url.pathname.endsWith("/menu")) return C.menu(bank);

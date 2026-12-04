@@ -34,14 +34,15 @@ function segBlocked(a, b, boxes) {
 
 // Eye positions a shooter can have with their feet in the box: a 3x3 grid of feet, standing / leaning
 // either way / crouched. Leaning moves the eye sideways (across the range, i.e. along z) by CFG.LEAN.
-function bayEyes(box) {
-  const out = [], stand = CFG.STAND_H - CFG.EYE_DROP, low = CFG.LOW_H - CFG.EYE_DROP, f = box.half - 0.2;
+// face: box -> range (world.js turns bays with the course); leans go across it. Default: a range along x.
+function bayEyes(box, face = { x: 1, z: 0 }) {
+  const out = [], stand = CFG.STAND_H - CFG.EYE_DROP, low = CFG.LOW_H - CFG.EYE_DROP, f = box.half - 0.2, rx = -face.z, rz = face.x;
   for (const dx of [-f, 0, f]) for (const dz of [-f, 0, f]) {
     const x = box.x + dx, z = box.z + dz;
     out.push({ x, y: box.y + stand, z, mode: "open" });
-    for (const l of [-CFG.LEAN, CFG.LEAN]) out.push({ x, y: box.y + stand, z: z + l, mode: "lean" });
+    for (const l of [-CFG.LEAN, CFG.LEAN]) out.push({ x: x + rx * l, y: box.y + stand, z: z + rz * l, mode: "lean" });
     out.push({ x, y: box.y + low, z, mode: "crouch" });
-    for (const l of [-CFG.LEAN, CFG.LEAN]) out.push({ x, y: box.y + low, z: z + l, mode: "crouch" });
+    for (const l of [-CFG.LEAN, CFG.LEAN]) out.push({ x: x + rx * l, y: box.y + low, z: z + rz * l, mode: "crouch" });
   }
   return out;
 }
