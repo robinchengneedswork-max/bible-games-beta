@@ -41,7 +41,19 @@ function weekKey(date) {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // The stage for a kind on a date: { kind, key, seed, label, rules } - rules null = the player's own.
-function stageFor(kind, date, freeSeed) {
+// Advent (advent.js): door N of the calendar - a fixed scripted course and the advent questions; locked
+// until its day. rules.scope "advent" tells main.js to fetch the door's questions, not a seeded draw.
+const COL_RULES = { scope: "colossians", reloads: "col", chapters: false, order: true, mode: "course" };
+const ADVENT_RULES = { scope: "advent", reloads: "line", chapters: false, order: true, mode: "course" };
+function stageFor(kind, date, freeSeed, door = 1) {
+  if (kind === "advent") {
+    const A = adventCourse(door);
+    return { kind, key: adventKey(door, date), door, seed: A.seed, course: A, label: door > ADVENT_N ? "Advent · Christmas Day" : "Advent · Door " + door, rules: ADVENT_RULES, locked: !adventOpen(door, date) };
+  }
+  if (kind === "colossians") {
+    const n = Math.max(1, Math.min(COL_N, door | 0 || 1)), A = colCourse(n);
+    return { kind, key: colKey(n), door: n, seed: A.seed, course: A, label: "Colossians " + n + ": " + (typeof COL_TITLES !== "undefined" && COL_TITLES[n - 1] || "passage " + n), rules: COL_RULES, locked: false };
+  }
   if (kind === "daily") {
     const k = dayKey(date);
     return { kind, key: "daily:" + k, seed: seedOf("daily:" + k), label: "Daily · " + (+k.slice(8)) + " " + MONTHS[+k.slice(5, 7) - 1], rules: RANKED };

@@ -244,7 +244,19 @@ function buildBank(items = loadItems()) {
     (chains[it.book] = chains[it.book] || []).push({ ch: it.ch, text: it.q, id: it.id });
   }
   for (const k of Object.keys(chains)) if (new Set(chains[k].map(e => e.ch)).size < 3) delete chains[k];
-  return { questions, orders, chains, scopes: SCOPES };
+  // The advent set (bible-corpus authored/sets/advent.js), kept apart and in story order for the advent
+  // calendar (content.js buildAdvent): its questions also sit in the whole-Bible pool like any others.
+  const inAdvent = it => (it.lists || []).includes("advent");
+  const advent = {
+    mc: items.filter(it => inAdvent(it) && it.kind === "mc").map(it => { const q = toQuestion(it); return q && { ...q, part: it.part, tier: it.tier }; }).filter(Boolean),
+    orders: items.filter(it => inAdvent(it) && it.kind === "order").map(it => ({ id: it.id, part: it.part, tier: it.tier, title: it.q, items: it.items, ref: it.ref, note: it.note || null })),
+    line: (items.find(it => inAdvent(it) && it.kind === "line") || {}).items || [],
+  };
+  // The Colossians campaign (content.js buildColossians): The Letter Road's bank, per passage, made by
+  // tools/build-colossians.js.
+  let col = null;
+  try { col = JSON.parse(fs.readFileSync(path.join(__dirname, "colossians.json"), "utf8")); } catch (e) { /* not built */ }
+  return { questions, orders, chains, scopes: SCOPES, advent, col };
 }
 
 // The pool for one scope; falls back to the whole Bible if a scope is somehow empty.
@@ -390,14 +402,215 @@ function buildStage(bank, { seed = 1, scope = "all", reloads = "mat", chapters =
     seed, scope, chapters, order, reloads: set, reloadName: sets.find(s => s.key === set).name,
     bays,
     drills: Array.from({ length: DRILLS }, () => drill(bank, set, rng)),
+    gates: gateQuestions(bank, scope, K.seededRng(seed ^ 0x2c1b3c6d), { line: bank.advent && bank.advent.line }),
+    tf: tfClaims(bank, scope, K.seededRng(seed ^ 0x51f15e5d)),
   };
 }
 
-function menu(bank) {
-  return { scopes: bank.scopes.map(s => ({ ...s, n: shortQuestions(bank, s.key).length, nNoChapter: shortQuestions(bank, s.key, false).length })), reloadSets: reloadSets(bank) };
+// ------------------------------------------------------------------------------------ gates
+// Security gates (user 2026-12-04: "thematic electronic breaking thingies that you have to break in order to
+// open the security thing"): four breaker panels over a shutter, shot on the run. Their questions are quick
+// reads, two new kinds among them:
+//   odd one out  - three that belong together and one that doesn't (books by division, the corpus's order
+//                  lists, Matthew's line); the note says what the three share.
+//   fill the blank - a famous verse (ESV) with a word out; the other three are words from other verses.
+// plus the corpus's own "Complete: ..." questions and ordinary short picks.
+const NOT_IN_LINE = ["Saul", "Moses", "Samuel", "Elijah", "Joshua", "Gideon", "Absalom", "Jonathan", "Aaron", "Elisha", "Daniel", "Ezra", "Isaiah", "Jeremiah"];
+const STOP = new Set("that this with from into unto upon them they their there these those have will shall which what when your yours ours were been being does said says whom whose than then also even only every because before after again about above against among".split(" "));
+const pickQ = (id, prompt, sub, answer, wrong, ref, note, rng) => ({ id, prompt, sub, answer, ref: ref || "", note: note || "",
+  options: K.shuffle([{ text: answer, ok: true }, ...wrong.map(t => ({ text: t, ok: false }))], rng) });
+
+function oddOneOut(bank, scope, rng, line) {
+  const out = [], fits = t => t.length <= MAX_OPTION;
+  // Books: three from one division, one from another.
+  const divs = {};
+  for (const b of B.BOOKS) if (fits(b.name)) (divs[b.div] = divs[b.div] || []).push(b);
+  const big = Object.keys(divs).filter(d => divs[d].length >= 4);
+  for (let k = 0; k < 6; k++) {
+    const d = K.pick(big, rng), three = K.shuffle(divs[d], rng).slice(0, 3);
+    const other = K.pick(B.BOOKS.filter(b => b.div !== d && fits(b.name)), rng);
+    out.push(pickQ("odd:books:" + three.map(b => b.code).join("-") + ":" + other.code, "Odd one out", "Three belong together", other.name, three.map(b => b.name), "",
+      three.map(b => b.name).join(", ") + ": " + B.DIVISIONS[d] + ". " + other.name + " is " + B.DIVISIONS[other.div] + ".", rng));
+  }
+  // The corpus's order lists: three from one, one from another.
+  const lists = bank.orders.filter(o => K.inScope(scope, o.div) && o.items.filter(fits).length >= 3);
+  for (let k = 0; k < 6 && lists.length >= 2; k++) {
+    const A = K.pick(lists, rng), Bl = K.pick(lists.filter(o => o !== A), rng);
+    const three = K.shuffle(A.items.filter(fits), rng).slice(0, 3), odd = K.pick(Bl.items.filter(t => fits(t) && !A.items.includes(t)), rng);
+    if (!odd) continue;
+    out.push(pickQ("odd:" + A.id + ":" + Bl.id + ":" + odd, "Odd one out", "Three belong together", odd, three, A.ref, "The other three: " + A.title.replace(/^Put /, "").replace(/,? in (Bible |chapter )?order.?$|.$/, "") + ".", rng));
+  }
+  // Matthew's line.
+  if (line && line.length) for (let k = 0; k < 4; k++) {
+    const three = K.shuffle([...new Set(line)].filter(n => n !== "Jesus"), rng).slice(0, 3), odd = K.pick(NOT_IN_LINE, rng);
+    out.push(pickQ("odd:line:" + three.join("-") + ":" + odd, "Odd one out", "Three belong together", odd, three, "Matthew 1:2-16", three.join(", ") + " are in Matthew's line (Matthew 1). " + odd + " isn't.", rng));
+  }
+  return out;
 }
 
-module.exports = { buildStage, menu, shortQuestions, isChapterQ, orderQuestions, reloadSets, MAX_OPTION, PER_BAY, BAYS };
+// A famous verse with its key word out. The key word: the longest plain word (5+ letters, not a joiner), from
+// the back half if it can; the decoys: key words of other verses, of about the same length.
+function fillBlanks(bank, scope, rng) {
+  const verses = bank.questions.filter(q => /^fv\./.test(q.id) && K.inScope(scope, q.div)).map(q => {
+    const text = q.prompt.replace(/^[“"']+|[”"']+$/g, "");
+    const words = [...text.matchAll(/[A-Za-z]+/g)].filter(m => m[0].length >= 5 && !STOP.has(m[0].toLowerCase()) && m[0] !== "LORD");
+    if (!words.length) return null;
+    const back = words.filter(m => m.index >= text.length * 0.4), pool = back.length ? back : words;
+    const key = pool.reduce((a, m) => (m[0].length > a[0].length ? m : a));
+    return { q, text, key: key[0], at: key.index, proper: /^[A-Z]/.test(key[0]) && key.index > 0 };   // a name mid-verse
+  }).filter(Boolean);
+  const out = [];
+  for (const v of K.shuffle(verses, rng).slice(0, 16)) {
+    const cap = /^[A-Z]/.test(v.key), lower = w => cap ? w : w.toLowerCase();
+    const dec = K.shuffle(verses.filter(o => o !== v && o.proper === v.proper && Math.abs(o.key.length - v.key.length) <= 3 && o.key.toLowerCase() !== v.key.toLowerCase() && !new RegExp("\\b" + o.key + "\\b", "i").test(v.text)), rng)
+      .map(o => lower(cap ? o.key[0].toUpperCase() + o.key.slice(1) : o.key)).filter((w, i, a) => a.indexOf(w) === i).slice(0, 3);
+    if (dec.length < 3) continue;
+    let t = v.text.slice(0, v.at) + "____" + v.text.slice(v.at + v.key.length);
+    if (t.length > MAX_PROMPT - 4) { const c = v.at; const a = Math.max(0, c - 70), b = Math.min(t.length, a + MAX_PROMPT - 8); t = (a ? "… " : "") + t.slice(a, b) + (b < t.length ? " …" : ""); }
+    out.push(pickQ("blank:" + v.q.id, "‘" + t + "’", "Fill the blank", v.key, dec, v.q.ref || v.q.answer, v.q.note, rng));
+  }
+  return out;
+}
+
+// True/false claims for the bridges (user 2026-12-04: "is this verse in this book"): a famous verse and a book
+// it's in - or, half the time, one of the books it's most often mistaken for (its question's own decoys).
+// { id, prompt (the verse), claim ("In Ephesians?"), ok, ref }.
+const TF_QS = 12;
+function tfClaims(bank, scope, rng) {
+  const fv = K.shuffle(bank.questions.filter(q => /^fv\./.test(q.id) && K.inScope(scope, q.div) && q.prompt.length <= MAX_PROMPT), rng).slice(0, TF_QS);
+  return fv.map((q, i) => {
+    const truth = rng() < 0.5, wrong = q.options.filter(o => !o.ok).map(o => o.text), book = truth || !wrong.length ? q.answer : wrong[Math.floor(rng() * wrong.length)];
+    return { id: "tf:" + q.id, prompt: q.prompt, claim: "In " + book + "?", ok: book === q.answer, ref: q.ref || q.answer, note: q.note || "" };
+  });
+}
+
+// The gate questions for a stage: odd ones out, blanks and the corpus's own "Complete:"s, then short picks.
+const GATE_QS = 16;
+function gateQuestions(bank, scope, rng, { line = null } = {}) {
+  const complete = shortQuestions(bank, scope, false).filter(q => /_{2,}/.test(q.prompt)).map(q => ({ ...pickQ(q.id, q.prompt, "Fill the blank", q.answer, q.options.filter(o => !o.ok).map(o => o.text), q.ref, q.note, rng) }));
+  const mix = K.shuffle([...K.shuffle(oddOneOut(bank, scope, rng, line), rng).slice(0, 6), ...fillBlanks(bank, scope, rng).slice(0, 6), ...K.shuffle(complete, rng).slice(0, 2)], rng);
+  const extra = K.shuffle(shortQuestions(bank, scope, false), rng).slice(0, GATE_QS).map(q => contentQ(q, rng));
+  return mix.concat(extra).slice(0, GATE_QS);
+}
+
+// ------------------------------------------------------------------------------------ advent
+// The advent calendar (user 2026-12-04): 24 doors, one a day Dec 1-24, then a finale on the 25th. Every
+// advent question is played once across the doors, in story order: each part of the set gets its own run
+// of doors, orders spread evenly among its questions. A door is two bays (the finale five, one per part).
+// The make-readies and reloads walk the Matthew 1 line three names at a time.
+const ADVENT_PARTS = [
+  { key: "promise", name: "The promise", doors: 2 },
+  { key: "prophets", name: "The prophets", doors: 4 },
+  { key: "lineage", name: "The line", doors: 4 },
+  { key: "birth", name: "The birth", doors: 9 },
+  { key: "incarnation", name: "The Word made flesh", doors: 5 },
+];
+const ADVENT_DOORS = 24;
+
+const contentQ = (q, rng) => ({ id: q.id, prompt: q.prompt, sub: q.sub, answer: q.answer, ref: q.ref, note: q.note, options: K.shuffle(q.options, rng).map(o => ({ text: o.text, ok: o.ok })) });
+const contentOrder = (o, rng) => ({ id: o.id, kind: "order", prompt: o.title.replace(/^Put /, "").replace(/.$/, ""), sub: "In order: shoot all four, first to last",
+  answer: o.items.join("  >  "), ref: o.ref, note: o.note || "", options: K.shuffle(o.items.map((text, order) => ({ text, order })), rng) });
+
+// door number (1-24) -> { part, name, n (door within part), of, items: [ {mc|order} ] } in story order.
+function adventPlan(bank) {
+  const A = bank.advent, out = [];
+  for (const P of ADVENT_PARTS) {
+    const mc = A.mc.filter(q => q.part === P.key), ord = A.orders.filter(o => o.part === P.key);
+    const seq = [];
+    let j = 0;
+    mc.forEach((q, i) => {
+      seq.push({ mc: q });
+      while (j < ord.length && i + 1 >= Math.round((j + 1) * mc.length / (ord.length + 1))) seq.push({ order: ord[j++] });
+    });
+    while (j < ord.length) seq.push({ order: ord[j++] });
+    for (let d = 0; d < P.doors; d++) {
+      const a = Math.round(d * seq.length / P.doors), b = Math.round((d + 1) * seq.length / P.doors);
+      out.push({ part: P.key, name: P.name, n: d + 1, of: P.doors, items: seq.slice(a, b) });
+    }
+  }
+  return out;
+}
+
+function lineDrills(line, door) {
+  const n = line.length - 2, start = ((door - 1) * 9) % n;
+  return Array.from({ length: DRILLS }, (_, i) => { const k = (start + i * 3) % n; return { title: "Matthew 1: the line, in order", items: line.slice(k, k + 3), refs: ["Matthew 1"] }; });
+}
+
+// One door's stage content: { advent: door, title, part, bays, drills }.
+function buildAdvent(bank, door) {
+  door = Math.max(1, Math.min(ADVENT_DOORS + 1, door | 0 || 1));
+  const rng = K.seededRng(K.hash("advent:" + door));
+  let bays, title, part;
+  if (door <= ADVENT_DOORS) {
+    const D = adventPlan(bank)[door - 1];
+    const qs = D.items.map(it => it.mc ? contentQ(it.mc, rng) : contentOrder(it.order, rng));
+    const cut = Math.ceil(qs.length / 2);
+    bays = [{ questions: qs.slice(0, cut) }, { questions: qs.slice(cut) }];
+    title = D.name + (D.of > 1 ? " · " + D.n + " of " + D.of : ""); part = D.part;
+  } else {
+    // Christmas Day: the whole story, one bay per part, its three easiest questions in story order.
+    bays = ADVENT_PARTS.map(P => ({ questions: bank.advent.mc.filter(q => q.part === P.key).map((q, i) => ({ q, i })).sort((a, b) => (a.q.tier || 2) - (b.q.tier || 2) || a.i - b.i).slice(0, 3).sort((a, b) => a.i - b.i).map(x => contentQ(x.q, rng)) }));
+    title = "Christmas Day: the whole story"; part = "all";
+  }
+  return { advent: door, title, part, seed: door, scope: "advent", chapters: false, order: true, reloads: "line", reloadName: "Matthew 1: the line", bays, drills: lineDrills(bank.advent.line, door),
+    gates: gateQuestions(bank, "all", K.seededRng(K.hash("advent-gates:" + door)), { line: bank.advent.line }),
+    tf: tfClaims(bank, "all", K.seededRng(K.hash("advent-tf:" + door))) };
+}
+
+function adventDoors(bank) {
+  return [...adventPlan(bank).map((D, i) => ({ door: i + 1, title: D.name + (D.of > 1 ? " · " + D.n + " of " + D.of : ""), part: D.part, n: D.items.length })),
+    { door: ADVENT_DOORS + 1, title: "Christmas Day: the whole story", part: "all", n: 15 }];
+}
+
+// ------------------------------------------------------------------------- Colossians campaign
+// The Letter Road (user 2026-12-04: "15 levels themed as you are Tychicus ... focus is ... more on us learning"):
+// stage N = passage N of the letter. Every one of the passage's questions is played, in verse order, three
+// (four on a long passage) to a bay; the passage's in-order list goes up as order questions (four at a time);
+// the reloads walk the whole letter's list from this passage on, three moves at a time, so make-ready and
+// reload rehearse the flow; the gates are the passage's fill-the-blank verses (ESV wording), then the
+// letter's others from here on. Answers here run long, so main.js keeps this range near (no far steel).
+const COL_N = 15;
+function buildColossians(bank, n) {
+  const col = bank.col;
+  if (!col) return null;
+  n = Math.max(1, Math.min(COL_N, n | 0 || 1));
+  const P = col.passages[n - 1], rng = K.seededRng(K.hash("colossians:" + n));
+  const short = r => (r || "").replace(/^Colossians /, "");
+  const qs = P.mc.map(q => pickQ(q.id, q.prompt, short(q.ref), q.answer, q.decoys, q.ref, q.note, rng));
+  // Order windows of four over the passage's list: the start, and the end if it runs past four.
+  const L = P.order, wins = L.length < 4 ? [] : L.length === 4 ? [0] : [0, L.length - 4];
+  const orders = wins.map((w, i) => ({ id: "col.order." + n + "." + i, kind: "order", prompt: P.title + (wins.length > 1 ? (i ? ": the end" : ": the start") : ""), sub: "In order: shoot all four, first to last",
+    answer: L.slice(w, w + 4).join("  >  "), ref: P.ref, note: "", options: K.shuffle(L.slice(w, w + 4).map((text, order) => ({ text, order })), rng) }));
+  const per = qs.length > 12 ? 4 : 3, nb = Math.max(2, Math.ceil(qs.length / per));
+  const bays = Array.from({ length: nb }, () => ({ questions: [] }));
+  qs.forEach((q, i) => bays[Math.floor(i * nb / qs.length)].questions.push(q));
+  orders.forEach((o, i) => bays[i === 0 ? Math.min(nb - 1, Math.floor(nb / 2)) : nb - 1].questions.push(o));   // after the verses they cover
+  // Reloads: the letter's moves, three at a time, from this passage's first.
+  const line = col.line, at = Math.max(0, P.lineAt);
+  const drills = Array.from({ length: DRILLS }, (_, i) => { const k = (at + i) % (line.length - 2); return { title: "Colossians, in order", items: line.slice(k, k + 3), refs: [P.ref] }; });
+  // Gates: this passage's verses with a word out, then the rest of the letter's from here on.
+  const own = col.blanks.filter(b => P.blanks.some(x => x.ref === b.ref && x.text === b.text));
+  const i0 = col.blanks.findIndex(b => own.includes(b)), rest = col.blanks.slice(Math.max(0, i0)).concat(col.blanks.slice(0, Math.max(0, i0))).filter(b => !own.includes(b));
+  const gates = own.concat(rest).map((b, i) => {
+    const at2 = b.text.indexOf(b.blank);
+    return pickQ("col.blank." + i, "‘" + b.text.slice(0, at2) + "____" + b.text.slice(at2 + b.blank.length) + "’", "Fill the blank · " + short(b.ref), b.blank, b.decoys, b.ref, "", rng);
+  });
+  const twins = ["Ephesians", "Philippians", "Galatians", "Philemon"];
+  const sisters = bank.questions.filter(q => /^fv\.(eph|php|gal|1th|rom)\./.test(q.id));
+  const tfc = own.concat(rest).slice(0, 8).map((b, i) => {
+    const truth = rng() < 0.6, book = truth ? "Colossians" : twins[Math.floor(rng() * twins.length)];
+    return { id: "col.tf." + i, prompt: "‘" + b.text + "’", claim: "In " + book + "?", ok: truth, ref: b.ref, note: "" };
+  }).concat(K.shuffle(sisters, rng).slice(0, 4).map((q, i) => ({ id: "col.tf.s" + i, prompt: q.prompt, claim: "In Colossians?", ok: false, ref: q.ref || q.answer, note: q.note || "" })));
+  const tf = K.shuffle(tfc.slice(1), rng); tf.unshift(tfc[0]);   // the first one is this passage's own verse
+  return { tf, colossians: n, title: P.title, ref: P.ref, from: P.from, to: P.to, seed: n, scope: "colossians", chapters: false, order: true, reloads: "col", reloadName: "Colossians, in order", bays, drills, gates };
+}
+const colStages = bank => bank.col ? bank.col.passages.map(P => ({ stage: P.id, title: P.title, ref: P.ref, from: P.from, to: P.to, n: P.mc.length })) : [];
+
+function menu(bank) {
+  return { scopes: bank.scopes.map(s => ({ ...s, n: shortQuestions(bank, s.key).length, nNoChapter: shortQuestions(bank, s.key, false).length })), reloadSets: reloadSets(bank), advent: bank.advent ? adventDoors(bank) : [], col: colStages(bank) };
+}
+
+module.exports = { tfClaims, buildColossians, colStages, COL_N, buildStage, buildAdvent, gateQuestions, oddOneOut, fillBlanks, adventPlan, ADVENT_PARTS, ADVENT_DOORS, menu, shortQuestions, isChapterQ, orderQuestions, reloadSets, MAX_OPTION, PER_BAY, BAYS };
 
   },
   };
@@ -419,6 +632,8 @@ module.exports = { buildStage, menu, shortQuestions, isChapterQ, orderQuestions,
     async get(p) {
       const url = new URL(p, location.href), q = url.searchParams, bank = await bankP;
       if (url.pathname.endsWith("/menu")) return C.menu(bank);
+      if (url.pathname.endsWith("/stage") && q.get("col")) return C.buildColossians(bank, +q.get("col"));
+      if (url.pathname.endsWith("/stage") && q.get("advent")) return C.buildAdvent(bank, +q.get("advent"));
       if (url.pathname.endsWith("/stage")) return C.buildStage(bank, { seed: (+q.get("seed") >>> 0) || 1, scope: q.get("scope") || "all", reloads: q.get("reloads") || "mat", chapters: q.get("chapters") === "1", order: q.get("order") === "1" });
       if (url.pathname.endsWith("/flags")) {
         const latest = {};

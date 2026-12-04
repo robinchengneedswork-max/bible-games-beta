@@ -11,14 +11,91 @@
 // starts with a briefing (clock stopped) - read the three questions and where the answers stand - then
 // stageRangeGo spawns you in the box with a loaded pistol, a short countdown, and the clock runs until
 // the bay is clear. The time is the sum of the bays.
+// Which gun lies on each bay's table: bay 1 the pistol, then seeded from the run's seed (its own stream, so
+// nothing else moves), never the same kind three bays running. Written onto course.positions[i].gun (render's
+// table models read it; main.js calls this before building the scene).
+function assignBayGuns(course, seed) {
+  const r = mulberry((seed >>> 0) ^ 0x7f4a7c15), kinds = ["rifle", "shotgun", "pistol"];
+  course.positions.forEach((p, i) => {
+    if (i === 0) { p.gun = "pistol"; return; }
+    let k = kinds[Math.floor(r() * 3)];
+    const a = course.positions[i - 1].gun, b = i > 1 && course.positions[i - 2].gun;
+    if (k === a && k === b) k = kinds[(kinds.indexOf(k) + 1) % 3];
+    p.gun = k;
+  });
+  return course.positions.map(p => p.gun);
+}
+const bayGun = (st, b) => (st.course.positions[b] && st.course.positions[b].gun) || "pistol";
+const hitsNeeded = (st, b = st.bay) => CFG.GUNS[bayGun(st, b)].hits;
+
 function createStage(course, content, seed = 1, opts = {}) {
   const range = opts.mode === "range";
-  return {
+  if (opts.guns === false) course.positions.forEach(p => { p.gun = "pistol"; });
+  else assignBayGuns(course, seed);
+  const st = {
     course, content, rng: mulberry(seed ^ 0x2545f491), mode: range ? "range" : "course", briefing: range,
     countdown: 3, t: 0, running: false, done: false,
     bay: 0, qi: content.bays.map(() => 0), dead: content.bays.map(() => [false, false, false, false]),
     gun: null, drillN: 0, seq: 0, hits: 0, penalties: 0, falls: 0, log: [], events: [],
+    // The sidearm (user 2026-12-04: "the runner can whip out a pistol"): yours for the whole run, made ready,
+    // holstered till you click. It breaks gate breakers and lamps; bay steel only counts with the bay's gun.
+    side: range ? null : Object.assign(createGun(), { mag: CFG.MAG - 1, chamber: true, out: false }),
+    gates: (course.gates || []).map(G => ({ open: false, locks: 1, extra: 0, q: null, lockUntil: -1, dead: [false, false, false, false], seen: 0, cool: -1, at: null, lightOut: G.light.on === false })),   // no searchlight = as if shot out
+    gq: 0, zapUntil: -1,
+    // True/false bridges: each takes the next of the stage's claims; one shot decides.
+    tfs: (course.bridges || []).map((t, i) => ({ q: (content.tf || []).length ? content.tf[i % content.tf.length] : null, done: false, ok: null })),
   };
+  if (!range) createDrones(st, seed);
+  return st;
+}
+// The gun in your hands: the bay's, or your sidearm if it's out.
+const activeGun = st => st.gun || (st.side && st.side.out ? st.side : null);
+// H: the sidearm back in its holster (not mid-drill or mid-fumble).
+function stageHolster(st) {
+  const g = st.side;
+  if (st.gun || !g || !g.out || g.drill || st.t < g.lockUntil) return false;
+  g.out = false;
+  st.events.push({ kind: "holster" });
+  return true;
+}
+// Click with nothing in hand: the sidearm comes out (this click draws, the next fires).
+function stageDraw(st) {
+  if (st.gun || !st.side || st.side.out || !st.running || st.done) return false;
+  st.side.out = true;
+  st.events.push({ kind: "draw" });
+  return true;
+}
+
+// ----------------------------------------------------------------------------- security gates
+// A gate's question now (null if it's open): drawn from content.gates as the gate needs one.
+function gateQuestion(st, g) {
+  const gs = st.gates[g];
+  if (!gs || gs.open) return null;
+  const pool = st.content.gates || [];
+  if (!gs.q && pool.length) gs.q = pool[st.gq++ % pool.length];
+  return gs.q;
+}
+const gateLocked = (st, g) => st.t < st.gates[g].lockUntil;
+// Searchlights (pure; main.js calls it each tick with the player): the pool sweeps the approach; stand in
+// it SPOT_TIME s and it has you - the gate takes another lock, the light holds on you a while.
+function lightAim(st, g) {
+  const gs = st.gates[g], L = st.course.gates[g].light;
+  return gs.at && st.t < gs.cool ? { x: gs.at.x, y: L.y, z: gs.at.z } : lightSpot(L, st.t);
+}
+function stageWatch(st, pl, dt) {
+  if (!st.running || st.done) return;
+  st.course.gates.forEach((G, g) => {
+    const gs = st.gates[g];
+    if (gs.open || gs.lightOut) return;
+    if (st.t < gs.cool) { gs.at = { x: pl.pos.x, z: pl.pos.z }; return; }   // it has you: it follows you
+    const p = lightAim(st, g), L = G.light;
+    const lit = Math.hypot(pl.pos.x - p.x, pl.pos.z - p.z) < L.r && Math.abs(pl.pos.y - L.y) < 2.6;
+    gs.seen = lit ? gs.seen + dt : Math.max(0, gs.seen - dt);
+    if (gs.seen < CFG.SPOT_TIME) return;
+    gs.seen = 0; gs.cool = st.t + 2.5; gs.at = { x: pl.pos.x, z: pl.pos.z };
+    if (gs.extra < CFG.SPOT_MAX) { gs.extra++; gs.locks++; }
+    st.events.push({ kind: "spotted", gate: g, locks: gs.locks });
+  });
 }
 
 const currentBay = st => st.course.positions[st.bay];
@@ -72,8 +149,8 @@ function stageRangeGo(st) {
   st.briefing = false;
   st.running = false;
   st.countdown = 1.2;
-  st.gun = createGun();
-  st.gun.mag = CFG.MAG - 1; st.gun.chamber = true;          // made ready
+  st.gun = createGun(bayGun(st, st.bay));
+  st.gun.mag = gunCap(st.gun) - 1; st.gun.chamber = true;   // made ready
   st.events.push({ kind: "spawn", bay: st.bay });
   return true;
 }
@@ -83,7 +160,8 @@ function stagePickup(st, pl) {
   if (!st.running || st.done || st.gun) return false;
   const tb = currentBay(st).table;
   if (Math.hypot(pl.pos.x - tb.x, pl.pos.z - tb.z) > CFG.PICKUP_RANGE || Math.abs(pl.pos.y - (tb.y - 0.9)) > 1.5) return false;
-  st.gun = createGun();
+  if (st.side) st.side.out = false;               // holster: both hands for the bay's gun
+  st.gun = createGun(bayGun(st, st.bay));
   startDrill(st.gun, "ready", nextDrill(st), st.rng, st.t);
   st.bt = CFG.BT_TIME;
   st.events.push({ kind: "pickup" });
@@ -91,17 +169,19 @@ function stagePickup(st, pl) {
 }
 
 function stageDrillKey(st, slot) {
-  if (!st.gun) return "ignored";
-  const r = gunPick(st.gun, slot, st.t);
+  const gun = activeGun(st);
+  if (!gun) return "ignored";
+  const r = gunPick(gun, slot, st.t);
   if (r !== "ignored" && st.bt > 0) { st.bt = 0; st.events.push({ kind: "btEnd" }); }   // the first key ends bullet time
-  if (r !== "ignored") st.events.push({ kind: r === "fumble" ? "fumble" : "manip", step: st.gun.anim && st.gun.anim.kind, done: r === "done" });
+  if (r !== "ignored") st.events.push({ kind: r === "fumble" ? "fumble" : "manip", step: gun.anim && gun.anim.kind, done: r === "done" });
   return r;
 }
 
 function stageReload(st) {
-  if (!st.gun) return false;
-  const empty = !st.gun.chamber;
-  const ok = gunStartReload(st.gun, nextDrill(st), st.rng, st.t);
+  const gun = activeGun(st);
+  if (!gun) return false;
+  const empty = !gun.chamber;
+  const ok = gunStartReload(gun, nextDrill(st), st.rng, st.t);
   if (ok && empty) st.bt = CFG.BT_TIME;      // a reload by choice gets no bullet time
   return ok;
 }
@@ -135,6 +215,30 @@ function stageRay(st, o, d) {
     if (!c || c.t <= 0 || c.t >= best.t) return;
     if (Math.abs(c.y - p.y) <= p.h / 2 && Math.abs(c.lat) <= p.w / 2) best = { t: c.t, what: "plate", plate: i };
   });
+  (st.course.gates || []).forEach((G, g) => {
+    const gs = st.gates[g];
+    if (!gs || gs.open || st.done) return;
+    G.panels.forEach((p, i) => {
+      const c = plateCross(p, o, d);
+      if (!c || c.t <= 0 || c.t >= best.t || c.t > CFG.GATE_RANGE) return;
+      if (Math.abs(c.y - p.y) <= p.h / 2 && Math.abs(c.lat) <= p.w / 2) best = { t: c.t, what: "panel", gate: g, panel: i };
+    });
+    if (!gs.lightOut) {   // the lamp: a ball of 0.55 m
+      const L = G.light.lamp, v = { x: L.x - o.x, y: L.y - o.y, z: L.z - o.z }, tc = v.x * d.x + v.y * d.y + v.z * d.z;
+      if (tc > 0 && tc < best.t && v.x * v.x + v.y * v.y + v.z * v.z - tc * tc < 0.55 * 0.55) best = { t: tc, what: "lamp", gate: g };
+    }
+  });
+  (st.course.bridges || []).forEach((T, b) => {
+    const ts = st.tfs && st.tfs[b];
+    if (!ts || ts.done || !ts.q || st.done) return;
+    T.panels.forEach((p, i) => {
+      const c = plateCross(p, o, d);
+      if (!c || c.t <= 0 || c.t >= best.t || c.t > CFG.GATE_RANGE) return;
+      if (Math.abs(c.y - p.y) <= p.h / 2 && Math.abs(c.lat) <= p.w / 2) best = { t: c.t, what: "tf", bridge: b, panel: i };
+    });
+  });
+  const dr = droneRay(st, o, d, best.t);
+  if (dr) best = dr;
   if (best.what !== "none") best.point = { x: o.x + d.x * best.t, y: o.y + d.y * best.t, z: o.z + d.z * best.t };
   return best;
 }
@@ -166,14 +270,21 @@ function magnetRay(st, o, d, angle) {
 // shooting box (hits only count from there); opts.magnet: the magnetism angle.
 // Returns { fired, hit: "right" | "wrong" | "dead" | "outside" | "box" | "none", plate, point, magnet }.
 function stageShot(st, o, d, opts = {}) {
-  if (!st.gun || !st.running || st.done) return { fired: false };
-  const f = gunFire(st.gun, st.t);
+  if (!st.running || st.done) return { fired: false };
+  const gun = activeGun(st);
+  if (!gun) return stageDraw(st) ? { fired: false, result: "draw" } : { fired: false };
+  const f = gunFire(gun, st.t);
   st.events.push({ kind: f });
   if (f !== "fired") return { fired: false, result: f };
   let r = stageRay(st, o, d);
-  if (r.what !== "plate" && opts.magnet) r = magnetRay(st, o, d, opts.magnet) || r;
-  const out = { fired: true, hit: r.what, plate: r.plate, point: r.point, bay: st.bay, magnet: !!r.magnet };
+  if (r.what !== "plate" && r.what !== "panel" && r.what !== "tf" && r.what !== "lamp" && r.what !== "drone" && opts.magnet && st.gun) r = magnetRay(st, o, d, opts.magnet) || r;
+  const out = { fired: true, hit: r.what, plate: r.plate, point: r.point, bay: st.bay, magnet: !!r.magnet, gate: r.gate, panel: r.panel };
+  if (r.what === "panel") return gateShot(st, r, out);
+  if (r.what === "tf") return tfShot(st, r, out);
+  if (r.what === "drone") { const dr = st.drones[r.drone]; dr.alive = false; st.events.push({ kind: "droneDown", x: dr.x, y: dr.y, z: dr.z, what: dr.kind }); return out; }
+  if (r.what === "lamp") { st.gates[r.gate].lightOut = true; st.events.push({ kind: "lightOut", gate: r.gate }); return out; }
   if (r.what !== "plate") return out;
+  if (gun !== st.gun) { out.hit = "sidearm"; return out; }          // bay steel takes the bay's gun
   if (opts.inBox === false) { out.hit = "outside"; return out; }   // steel only counts from the box
   const b = st.bay, q = bayQuestion(st, b);
   if (st.dead[b][r.plate]) { out.hit = "dead"; return out; }
@@ -201,8 +312,8 @@ function stageShot(st, o, d, opts = {}) {
     entry.wrong.push(opt.text);
     st.events.push({ kind: "wrong", plate: r.plate });
     return out;
-  } else if (++st.hits < CFG.HITS_RIGHT) {
-    // The right plate of a pick question takes HITS_RIGHT hits: it rings and stays up till the last.
+  } else if (++st.hits < hitsNeeded(st, b)) {
+    // The right plate of a pick question takes the bay gun's hits (pistol 3, rifle 2, shotgun 1): it rings and stays up till the last.
     out.hit = "hit"; out.n = st.hits;
     st.events.push({ kind: "hit", plate: r.plate, bay: b, n: st.hits });
     return out;
@@ -223,5 +334,44 @@ function stageShot(st, o, d, opts = {}) {
       if (st.mode === "range") { st.running = false; st.briefing = true; }   // the next bay's briefing, clock stopped
     }
   }
+  return out;
+}
+
+// A shot on a gate's breaker. Right: that lock breaks (the gate opens when its locks are gone, else the next
+// question comes up). Wrong: all four lock for GATE_LOCK s and that breaker stays dead. No time penalty - the
+// wait is the penalty (user 2026-12-04: "if you don't hit it right, then you have to survive 5 extra seconds").
+// A true/false plate (panel 0 = TRUE, 1 = FALSE). Right: the bridge goes out. Wrong: it never comes - the pit
+// and the ladder. Either way it's in the review log.
+function tfShot(st, r, out) {
+  const ts = st.tfs[r.bridge], q = ts.q, said = r.panel === 0;
+  ts.done = true; ts.ok = said === q.ok;
+  st.log.push({ id: q.id, prompt: q.prompt + " — " + q.claim, sub: "True or false", answer: q.ok ? "True" : "False", ref: q.ref, note: q.note || "", wrong: ts.ok ? [] : [said ? "True" : "False"], ok: ts.ok, at: st.t, tf: r.bridge });
+  st.events.push({ kind: ts.ok ? "bridgeOpen" : "bridgeLost", bridge: r.bridge, panel: r.panel });
+  out.bridge = r.bridge;
+  out.hit = ts.ok ? "tfRight" : "tfWrong";
+  return out;
+}
+function gateShot(st, r, out) {
+  const g = r.gate, gs = st.gates[g], q = gateQuestion(st, g);
+  if (!q) { out.hit = "none"; return out; }
+  if (gateLocked(st, g)) { out.hit = "locked"; return out; }
+  if (gs.dead[r.panel]) { out.hit = "dead"; return out; }
+  let entry = st.log.find(e => e.id === q.id);
+  if (!entry) st.log.push(entry = { id: q.id, prompt: q.prompt, sub: q.sub, answer: q.answer, ref: q.ref, note: q.note, wrong: [], gate: g });
+  const opt = q.options[r.panel];
+  if (!opt.ok) {
+    gs.dead[r.panel] = true;
+    gs.lockUntil = st.t + CFG.GATE_LOCK;
+    entry.wrong.push(opt.text);
+    st.events.push({ kind: "lockout", gate: g, panel: r.panel });
+    launchSecurity(st, g);                       // and two security drones come for you
+    out.hit = "lockout";
+    return out;
+  }
+  entry.ok = true; entry.at = st.t;
+  gs.locks--;
+  gs.q = null; gs.dead = [false, false, false, false];
+  if (gs.locks <= 0) { gs.open = true; st.events.push({ kind: "gateOpen", gate: g, panel: r.panel }); out.hit = "open"; }
+  else { gateQuestion(st, g); st.events.push({ kind: "gateNext", gate: g, panel: r.panel, locks: gs.locks }); out.hit = "breaker"; }
   return out;
 }

@@ -272,6 +272,29 @@ const SFX = {
   slide() { play("cloth", { gain: 0.8, rate: 0.7 }); noise(0.5, 0.16, 1100, "bandpass"); },
   vault() { if (!play("cloth", { gain: 0.7, rate: 1.0 })) noise(0.1, 0.15, 900); },
   wallrun() { play("cloth", { gain: 0.7, rate: 0.8 }); noise(0.6, 0.1, 700, "bandpass"); },
+  // Gates: a breaker pops (sparks, a fizz), the shutter rolls up, the lockout alarm, the searchlight's klaxon.
+  breaker() { noise(0.18, 0.5, 4200, "highpass"); tone(1800, 0.08, 0.2, "square", 0, 0.4); tone(90, 0.25, 0.25, "sawtooth", 0.02, 0.6); },
+  shutter() { noise(1.1, 0.22, 900, "bandpass"); for (let k = 0; k < 9; k++) tone(160 + k * 6, 0.04, 0.12, "square", k * 0.11); },
+  lockout() { for (let k = 0; k < 5; k++) { tone(880, 0.22, 0.22, "square", k * 0.5); tone(660, 0.22, 0.22, "square", k * 0.5 + 0.25); } },
+  spotted() { tone(520, 0.5, 0.25, "sawtooth", 0, 1.6); tone(520, 0.5, 0.2, "sawtooth", 0.55, 1.6); },
+  glass() { noise(0.35, 0.5, 5000, "highpass"); tone(3200, 0.05, 0.12, "sine", 0.02); },
+  draw() { if (!play("belt", { gain: 0.7, rate: 1.3 })) noise(0.05, 0.3, 2000); play("click", { gain: 0.5, rate: 1.2, delay: 0.12 }); },
+  // Drones: a rising whine as one arrives, the zap, the pop when you shoot one down.
+  droneIn() { tone(240, 0.6, 0.08, "sawtooth", 0, 1.8); },
+  zap() { noise(0.4, 0.6, 3000, "bandpass"); tone(60, 0.35, 0.35, "square", 0, 3); tone(1200, 0.25, 0.12, "sawtooth", 0.02, 0.3); },
+  dronePop() { noise(0.25, 0.55, 2500); tone(700, 0.18, 0.18, "square", 0, 0.25); },
+  // The rotor hum of the nearest drone: one oscillator pair kept running, its level set each frame (0..1).
+  hum(level) {
+    if (!AC) return;
+    if (!SFX._hum) {
+      const o1 = AC.createOscillator(), o2 = AC.createOscillator(), f = AC.createBiquadFilter(), g = AC.createGain();
+      o1.type = "sawtooth"; o1.frequency.value = 180; o2.type = "sawtooth"; o2.frequency.value = 186;
+      f.type = "bandpass"; f.frequency.value = 900; f.Q.value = 1.2; g.gain.value = 0;
+      o1.connect(f); o2.connect(f); f.connect(g).connect(MASTER); o1.start(); o2.start();
+      SFX._hum = g;
+    }
+    SFX._hum.gain.setTargetAtTime(Math.min(0.12, level * 0.12), AC.currentTime, 0.08);
+  },
   bay() { tone(196, 0.5, 0.18, "sine", 0, 0.7); noise(0.3, 0.08, 500, "lowpass"); },   // a low "done" thump, not a chime
   done() { [0, 0.18, 0.36].forEach(t => tone(2100, 0.14, 0.3, "square", t)); },
 };

@@ -23,7 +23,7 @@
 // hf:g:<stage>:<pid> the ghost (top GHOSTS only) · hf:ip:<ip> posts this minute. Everything expires.
 
 const BOARD = { TOP: 20, GHOSTS: 10, NAME: 16, MIN_T: 15, MAX_T: 900, HZ: 20, GS: 6, MAX_HS: 26, MAX_RESPAWNS: 40,
-  PER_MIN: 12, KEEP_DAILY: 40 * 864e2, KEEP_WEEKLY: 120 * 864e2 };
+  PER_MIN: 12, KEEP_DAILY: 40 * 864e2, KEEP_WEEKLY: 120 * 864e2, KEEP_ADVENT: 400 * 864e2 };
 
 // The stage keys runs.js makes (UTC day, ISO week) - here so the server knows which stages are live.
 function dayKey(date) { return date.toISOString().slice(0, 10); }
@@ -39,7 +39,14 @@ function liveStages(now) {
   const back = new Date(now - 864e5), lastWeek = new Date(now - 7 * 864e5);
   return new Set(["daily:" + dayKey(new Date(now)), "daily:" + dayKey(back), "weekly:" + weekKey(new Date(now)), "weekly:" + weekKey(lastWeek)]);
 }
-const STAGE_RE = /^(daily:\d{4}-\d\d-\d\d|weekly:\d{4}-W\d\d)$/;
+const STAGE_RE = /^(daily:\d{4}-\d\d-\d\d|weekly:\d{4}-W\d\d|advent:\d{4}-\d\d|colossians:\d\d)$/;
+// An advent door's board (advent.js): open from its day (Dec N of the season, UTC) for a year.
+function adventLive(stage, now) {
+  const m = /^advent:(\d{4})-(\d\d)$/.exec(stage);
+  if (!m) return false;
+  const y = +m[1], d = +m[2];
+  return d >= 1 && d <= 25 && now >= Date.UTC(y, 11, d) && now < Date.UTC(y + 1, 11, 1);
+}
 const PID_RE = /^[a-z0-9]{12,32}$/;
 
 function cleanName(s) {
@@ -50,7 +57,7 @@ function cleanName(s) {
 function checkRun(m, now = Date.now()) {
   if (!m || typeof m !== "object") return "no run";
   if (!STAGE_RE.test(m.stage || "")) return "not a ranked stage";
-  if (!liveStages(now).has(m.stage)) return "that stage is closed";
+  if (!liveStages(now).has(m.stage) && !adventLive(m.stage, now) && !/^colossians:(0[1-9]|1[0-5])$/.test(m.stage)) return "that stage is closed";   // the Colossians stages never close
   if (!PID_RE.test(m.pid || "")) return "bad id";
   if (!cleanName(m.name)) return "no name";
   const t = +m.t, pen = +m.pen, total = +m.total;
@@ -77,7 +84,7 @@ function checkRun(m, now = Date.now()) {
 // The board, over a Redis that runs commands: redis([["ZADD", …], …]) -> results in order (Upstash's pipeline).
 function createBoard(redis, { admin = "", now = () => Date.now() } = {}) {
   const K = { b: st => "hf:b:" + st, r: st => "hf:r:" + st, g: (st, pid) => "hf:g:" + st + ":" + pid };
-  const keep = st => st.startsWith("daily:") ? BOARD.KEEP_DAILY : BOARD.KEEP_WEEKLY;
+  const keep = st => st.startsWith("daily:") ? BOARD.KEEP_DAILY : st.startsWith("advent:") || st.startsWith("colossians:") ? BOARD.KEEP_ADVENT : BOARD.KEEP_WEEKLY;
 
   async function top(stage, pid) {
     const [ids, n, myRank, myScore] = await redis([["ZRANGE", K.b(stage), 0, BOARD.TOP - 1, "WITHSCORES"], ["ZCARD", K.b(stage)],

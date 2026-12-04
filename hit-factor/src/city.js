@@ -112,6 +112,13 @@ function dressCity(course) {
     const out = b.out = b.out || ((b.min[0] + b.max[0]) / 2 > near.x ? 1 : -1);   // kept: world.js turns it into outV
     const x0 = out > 0 ? b.min[0] : b.max[0] - 9, x1 = out > 0 ? b.min[0] + 9 : b.max[0];
     b.vis = { min: [x0, STREET, b.min[2]], max: [x1, b.max[1] + R(14, 34), b.max[2]], neon: rng() < 0.5 };
+    // Solid all through, like it looks (user 2026-12-04: "you can clip into the building ... run into it and stand
+    // on it"): the body behind the wall, street to roof, and over the wall's top. Collision only ("face": the
+    // tower is drawn from b.vis). Its inner face is the wall's plane, so wall-runs see one flat face.
+    const bx0 = out > 0 ? b.max[0] : x0, bx1 = out > 0 ? x1 : b.min[0];
+    boxes.push({ min: [bx0, STREET, b.min[2]], max: [bx1, b.vis.max[1], b.max[2]], kind: "face", tower: true });
+    boxes.push({ min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], b.vis.max[1], b.max[2]], kind: "face", tower: true });
+    if (b.min[1] > STREET) boxes.push({ min: [b.min[0], STREET, b.min[2]], max: [b.max[0], b.min[1], b.max[2]], kind: "face", tower: true });   // and under it
     // A verse sprayed on the tower face, above the run (never over the red marks on the wall itself).
     if (rng() < 0.75) b.vis.tag = { text: CITY_TAGS[(course.seed + tags++) % CITY_TAGS.length], face: out > 0 ? b.min[0] : b.max[0], nx: -out,
                                      y: b.max[1] + 2.2, z0: b.min[2], z1: b.max[2] };

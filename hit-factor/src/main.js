@@ -21,7 +21,7 @@ document.addEventListener("input", e => {
 });
 
 const G = {
-  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily", ghostPick: "mine",
+  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily", ghostPick: "mine", door: 1, colN: 1,
   course: null, content: null, st: null, pl: null, bot: null,
   playing: false, paused: false, acc: 0, last: 0, now: 0,
   camK: 1, keys: new Set(), jumpEdge: false, fireEdge: false, useEdge: false, ads: false, adsK: 0, kick: 0, roll: 0, flags: {},
@@ -47,7 +47,9 @@ function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
 // ------------------------------------------------------------------------------------- menu
 async function loadMenu() {
   G.menu = await api.get("/menu");
-  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine" }); } catch (e) { /* none */ }
+  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine", door: saved.door || 0, colN: Math.max(1, Math.min(COL_N, saved.colN || 1)) });
+  // Advent: the saved door if it's open, else the newest one open today.
+  if (!(G.door >= 1 && G.door <= ADVENT_N + 1 && adventOpen(G.door, new Date()))) G.door = adventToday(new Date()); } catch (e) { /* none */ }
   try { const k = parseFloat(localStorage.getItem("hitfactor.camk")); if (k >= 0 && k <= 2) G.camK = k; } catch (e) { /* none */ }
   SEASON.mode = seasonDefault();
   try { const x = localStorage.getItem("hitfactor.xmas"); if (XMAS_MODES.includes(x)) SEASON.mode = x; } catch (e) { /* none */ }
@@ -55,8 +57,8 @@ async function loadMenu() {
   drawMenu();
 }
 // The stage on the menu now: daily / weekly (fixed rules, everyone the same course) or free (your picks).
-const KINDS = ["daily", "weekly", "free"];
-const curStage = () => stageFor(G.kind, new Date(), G.seed);
+const KINDS = ["daily", "weekly", "advent", "colossians", "free"];
+const curStage = () => stageFor(G.kind, new Date(), G.seed, G.kind === "colossians" ? G.colN : G.door);
 const rulesNow = () => curStage().rules || { scope: G.scope, reloads: G.reloads, chapters: G.chapters, order: G.order, mode: G.mode };
 const keyOf = (stg, r) => stg.key || "free:" + rulesKey(stg.seed, r);
 const fmtLeft = ms => (ms > 864e5 ? Math.floor(ms / 864e5) + " d " : "") + Math.floor((ms % 864e5) / 36e5) + " h";
@@ -65,8 +67,22 @@ function drawMenu() {
   { const sc = G.menu.scopes.find(s => s.key === G.scope) || G.menu.scopes[0], rl = G.menu.reloadSets.find(s => s.key === G.reloads) || G.menu.reloadSets[0]; G.scope = sc.key; G.reloads = rl.key; }
   const sc = G.menu.scopes.find(s => s.key === R0.scope) || G.menu.scopes[0], rl = G.menu.reloadSets.find(s => s.key === R0.reloads) || G.menu.reloadSets[0];
   const stg = curStage(), best = bestFor(localStorage, keyOf(stg, R0));
-  $("#kind-name").innerHTML = esc(stg.label) + "<small>" + (ranked ? "same course for everyone · set rules · new one in " + fmtLeft(resetsIn(G.kind, new Date())) : "your own settings, any course") + (best ? " · your best " + best.total.toFixed(2) + " s" : "") + "</small>";
+  const advent = G.kind === "advent", col = G.kind === "colossians";
+  $("#kind-name").innerHTML = col ? "Colossians<small>the letter passage by passage: every question once, its verses at the gates" + (best ? " · your best " + best.total.toFixed(2) + " s" : "") + "</small>" : esc(advent ? "Advent calendar" : stg.label) + "<small>" + (advent ? "a door a day to Christmas · the promise to the Word made flesh" : ranked ? "same course for everyone · set rules · new one in " + fmtLeft(resetsIn(G.kind, new Date())) : "your own settings, any course") + (best ? " · your best " + best.total.toFixed(2) + " s" : "") + "</small>";
   document.querySelector("#menu .card").classList.toggle("ranked", ranked);
+  document.querySelector("#menu .card").classList.toggle("advent", advent || col);
+  $("#door-label").textContent = col ? "Stage" : "Door";
+  if (col) {
+    const info = (G.menu.col || [])[G.colN - 1] || { title: "", ref: "", from: "", to: "", n: 0 };
+    $("#door-name").innerHTML = G.colN + " · " + esc(info.title) + `<small>${esc(info.ref)} · ${info.n} questions</small>`;
+    $("#go").disabled = false; $("#go").textContent = "Start";
+  } else if (advent) {
+    const info = (G.menu.advent || [])[G.door - 1] || { title: "" };
+    const opens = new Date(Date.UTC(adventSeason(new Date()), 11, G.door));
+    $("#door-name").innerHTML = (G.door > ADVENT_N ? "Christmas Day" : "Door " + G.door) + `<small>${stg.locked ? "opens " + G.door + " Dec" : esc(info.title) + " · " + info.n + " questions"}</small>`;
+    $("#go").disabled = !!stg.locked;
+    $("#go").textContent = stg.locked ? "Opens " + opens.getUTCDate() + " Dec" : "Start";
+  } else { $("#go").disabled = false; $("#go").textContent = "Start"; }
   $("#scope-name").innerHTML = `${esc(sc.name)} <small>${R0.chapters ? sc.n : (sc.nNoChapter ?? sc.n)} questions</small>`;
   $("#mode-name").innerHTML = R0.mode === "range" ? "Range <small>questions only: read the bay, spawn in the box, shoot</small>" : "Course <small>run the rooftops, shoot at each bay</small>";
   $("#xmas-name").innerHTML = { off: "Off <small>the usual city: ads for the world, verses sprayed over them</small>", lights: "Lights <small>snow, lights, trees, bells</small>", music: "Lights + music <small>and a music box playing carols (M mutes)</small>" }[SEASON.mode];
@@ -82,8 +98,9 @@ function drawMenu() {
     const L = b.top[0], small = $("#kind-name small");
     if (small) small.insertAdjacentHTML("beforeend", `<span class="lead"> · leader ${L.total.toFixed(2)} s ${esc(L.name)}${b.you ? " · you're " + ordinal(b.you.rank) + " of " + b.n : ""}</span>`);
   });
-  try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed, ghostPick: G.ghostPick })); } catch (e) { /* private window */ }
+  try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed, ghostPick: G.ghostPick, door: G.door, colN: G.colN })); } catch (e) { /* private window */ }
 }
+for (const b of document.querySelectorAll("[data-door]")) b.onclick = () => { if (G.kind === "colossians") { G.colN = 1 + (G.colN - 1 + +b.dataset.door + COL_N) % COL_N; drawMenu(); return; } G.door = 1 + (G.door - 1 + +b.dataset.door + ADVENT_N + 1) % (ADVENT_N + 1); drawMenu(); };
 for (const b of document.querySelectorAll("[data-ghost]")) b.onclick = () => { G.ghostPick = G.ghostPick === "leader" ? "mine" : "leader"; drawMenu(); };
 function toFree() { if (G.kind === "free") return; const s = curStage(); Object.assign(G, s.rules, { seed: s.seed, kind: "free" }); }
 for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { G.kind = KINDS[(KINDS.indexOf(G.kind) + +b.dataset.kind + KINDS.length) % KINDS.length]; drawMenu(); };
@@ -109,9 +126,13 @@ for (const b of document.querySelectorAll("[data-pick]")) b.onclick = () => {
   drawMenu();
 };
 $("#reroll").onclick = () => { toFree(); G.seed = newSeed(); drawMenu(); };
-$("#go").onclick = () => start(true);
+$("#go").onclick = () => { if (!curStage().locked) start(true); };
 $("#again").onclick = () => start(false);
-$("#next").onclick = () => { toFree(); G.seed = newSeed(); start(true); };
+$("#next").onclick = () => {
+  if (G.kind === "colossians") { if (G.colN >= COL_N) { stop(); show("#menu"); drawMenu(); return; } G.colN++; start(true); return; }
+  if (G.kind === "advent") { G.door = Math.min(ADVENT_N + 1, G.door + 1); if (curStage().locked) { stop(); show("#menu"); drawMenu(); return; } start(true); return; }
+  toFree(); G.seed = newSeed(); start(true);
+};
 $("#tomenu").onclick = $("#quit").onclick = () => { stop(); show("#menu"); drawMenu(); };
 $("#resume").onclick = () => lock();
 $("#restart").onclick = () => start(false);
@@ -129,15 +150,19 @@ async function start(fresh) {
   }
   const RUN = G.run, RR = RUN.rules;
   if (!G.content || G.contentKey !== RUN.key) {
-    G.content = await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
+    const AC = RUN.stage.course;   // an advent door: its own questions and its scripted course
+    G.content = RUN.stage.kind === "colossians" ? await api.get(`/stage?col=${RUN.stage.door}`) : AC ? await api.get(`/stage?advent=${RUN.stage.door}`) : await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
     G.contentKey = RUN.key;
-    G.course = generateCourse(RUN.seed);
+    G.course = AC ? generateCourse(AC.seed, AC.bays || G.content.bays.length, AC.opts) : generateCourse(RUN.seed);
+    assignBayGuns(G.course, RUN.seed);   // createStage does the same; the tables need it first
     if (!R.ready) initRenderer($("#view"));
     buildScene(G.course);
   } else {
     buildScene(G.course);   // fresh steel and no holes
   }
   G.st = createStage(G.course, G.content, RUN.seed, { mode: RR.mode });
+  (G.course.gates || []).forEach((g, i) => gateDoor(G.course, i, !!BOT || !(G.content.gates || []).length));
+  (G.course.bridges || []).forEach((t, i) => bridgeSet(G.course, i, !!BOT || !(G.content.tf || []).length));   // earned with a right answer
   // Your best run on this stage runs beside you; this run is recorded in case it beats it.
   G.ghostRec = createGhostRec();
   G.ghost = RR.mode === "course" ? ghostFor(localStorage, RUN.key) : null;
@@ -168,7 +193,8 @@ function rangeGo() {
   stageRangeGo(G.st);
   $("#brief").dataset.key = "";
 }
-function stop() { G.playing = false; audioWind(0, false); if (document.pointerLockElement) document.exitPointerLock(); }
+function stop() {
+  SFX.hum(0); G.playing = false; audioWind(0, false); if (document.pointerLockElement) document.exitPointerLock(); }
 
 // ------------------------------------------------------------------------------------ input
 function lockKeys() {
@@ -214,7 +240,10 @@ addEventListener("keydown", e => {
   if (!G.playing) { if (e.code === "Enter" && !$("#menu").classList.contains("hidden")) start(true); return; }
   if (e.repeat) return;
   G.keys.add(e.code);
-  if (e.code === "ShiftLeft" || e.code === "ShiftRight") G.sprint = !G.sprint;   // sprint is a toggle (user 2026-12-01)
+  if (e.code === "ShiftLeft" || e.code === "ShiftRight") {   // sprint is a toggle (user 2026-12-01)
+    G.sprint = !G.sprint;
+    if (G.sprint) stageHolster(G.st);                         // sprinting holsters the sidearm (user 2026-12-04)
+  }
   if (e.code === "Space") { G.jumpEdge = true; if (G.st && G.st.briefing && !G.paused) { rangeGo(); G.jumpEdge = false; } }
   if (e.code === "Backspace") { start(false); return; }
   if (e.code === "Tab") { G.briefOff = !G.briefOff; $("#brief").dataset.key = ""; }
@@ -222,6 +251,7 @@ addEventListener("keydown", e => {
   if (e.code === "KeyE" && atLadder()) G.useEdge = true;            // E grabs a ladder...
   else if (e.code === "KeyE" && !G.st.gun) stagePickup(G.st, G.pl);      // ...picks up; with the gun in hand it leans
   if (e.code === "KeyR") stageReload(G.st);
+  if (e.code === "KeyH") stageHolster(G.st);
   if (e.code === "KeyM" && SEASON.mode === "music") { SEASON.muted = !SEASON.muted; hint(SEASON.muted ? "Music off (M)" : "Music on (M)", 1.2); }
   const d = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
   if (d >= 0) stageDrillKey(G.st, d);
@@ -235,7 +265,7 @@ function playerInput() {
   const inp = { fwd: (k("KeyW") ? 1 : 0) - (k("KeyS") ? 1 : 0), right: (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0),
     jump: k("Space"), jumpPressed: G.jumpEdge, slide: k("ControlLeft") || k("ControlRight") || k("KeyC"),
     sprint: !!G.sprint, yaw: G.pl.yaw,
-    ads: (G.ads || k("KeyF")) && !!G.st.gun, use: G.useEdge };
+    ads: (G.ads || k("KeyF")) && !!activeGun(G.st), use: G.useEdge };
   G.jumpEdge = false; G.useEdge = false;
   return inp;
 }
@@ -246,7 +276,8 @@ function playerInput() {
 function spreadNow() {
   const pl = G.pl, hs = Math.hypot(pl.vel.x, pl.vel.z);
   const move = pl.onGround ? (hs > 3 ? CFG.SPREAD_RUN : 0) : CFG.SPREAD_AIR;
-  return (CFG.SPREAD_HIP + G.bloom) * (1 - G.adsK) + move * (1 - G.adsK * 0.6);
+  const g = activeGun(G.st), k = g && g.spec ? g.spec.spread : 1;
+  return ((CFG.SPREAD_HIP + G.bloom) * (1 - G.adsK) + move * (1 - G.adsK * 0.6)) * k;
 }
 function inBox() {
   const b = currentBay(G.st);
@@ -259,11 +290,12 @@ function fire() {
   const spread = spreadNow(), ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * spread;
   const d = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pl.pitch + G.rec.p + Math.sin(ang) * rad, pl.yaw + G.rec.y + Math.cos(ang) * rad, 0, "YXZ"));
   const o = cam.position;
-  const r = stageShot(G.st, { x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, { inBox: inBox(), magnet: CFG.MAGNET });
+  const r = stageShot(G.st, { x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, { inBox: inBox(), magnet: (activeGun(G.st) && activeGun(G.st).spec || CFG.GUNS.pistol).magnet });
   if (!r.fired) { if (r.result === "click") hint("Click. Empty: R to reload", 1.2); return; }
   // The kick: the aim springs up (most of it comes back), the gun snaps back in the hands, the head
   // takes it, brass flies, the muzzle lights the world for a frame.
-  G.rec.pv += CFG.RECOIL_KICK * (1 - G.adsK * 0.25);
+  const kick = (activeGun(G.st) && activeGun(G.st).spec || CFG.GUNS.pistol).kick;
+  G.rec.pv += CFG.RECOIL_KICK * kick * (1 - G.adsK * 0.25);
   G.rec.yv += (Math.random() - 0.5) * 2 * CFG.RECOIL_SIDE;
   pl.pitch += CFG.RECOIL_KICK * CFG.RECOIL_KEEP * 0.035;
   G.vk.zv += 1.3; G.vk.rxv += 16; G.vk.rzv += (Math.random() - 0.5) * 6;
@@ -289,6 +321,23 @@ function fire() {
       const p = G.course.positions[r.bay].plates[r.plate];
       shatter(p, { x: p.nx, z: p.nz || 0 }, 0xd9221a, 10);
       bay.plates[r.plate].swv += 12; hitmark("crit");
+    } else if (r.hit === "breaker" || r.hit === "open") {
+      const p = G.course.gates[r.gate].panels[r.panel];
+      shatter(p, { x: p.nx, z: p.nz }, 0xffd21a, 22); hitmark("crit");
+    } else if (r.hit === "tfRight" || r.hit === "tfWrong") {
+      const p = G.course.bridges[r.bridge].panels[r.panel];
+      shatter(p, { x: p.nx, z: p.nz }, r.hit === "tfRight" ? 0x3fbf5a : 0x333333, r.hit === "tfRight" ? 22 : 10); hitmark(r.hit === "tfRight" ? "crit" : "no");
+    } else if (r.hit === "lockout") {
+      const p = G.course.gates[r.gate].panels[r.panel];
+      shatter(p, { x: p.nx, z: p.nz }, 0x333333, 10); hitmark("no");
+    } else if (r.hit === "locked" || r.hit === "dead") {
+      puff(r.point, 0x333333); hitmark("no"); if (r.hit === "locked") hint("Locked out. Wait for the breakers.", 1);
+    } else if (r.hit === "drone") {
+      hitmark("crit");
+    } else if (r.hit === "lamp") {
+      shatter(r.point, { x: 0, z: 1 }, 0xfff2b0, 18); hitmark("crit");
+    } else if (r.hit === "sidearm") {
+      puff(r.point, 0x333333); hint("Bay steel takes the bay's pistol: E at the table", 1.6);
     } else if (r.hit === "outside") {
       bay.plates[r.plate].swv += 5; hitmark("no"); hint("Doesn't count: feet in the box", 1.4);
     } else { hole(r.point, o); puff(r.point); SFX.impact(r.point); }
@@ -296,6 +345,29 @@ function fire() {
 }
 function hitmark(kind) { G.hitmark = { kind, t: G.now }; SFX.hitmark(kind); }
 
+// The closest closed gate ahead within 40 m (its breakers face you): its question goes on the HUD.
+// The closest unanswered true/false bridge ahead within 45 m: its claim goes on the HUD.
+function nearBridge() {
+  const st = G.st, pl = G.pl;
+  let best = null;
+  (G.course.bridges || []).forEach((t, b) => {
+    const ts = st.tfs && st.tfs[b];
+    if (!ts || ts.done || !ts.q) return;
+    const p = t.sign, dx = p.x - pl.pos.x, dz = p.z - pl.pos.z, d = Math.hypot(dx, dz);
+    if (d < 45 && dx * -p.nx + dz * -p.nz > 0 && Math.abs(t.y - pl.pos.y) < 12 && (!best || d < best.d)) best = { b, d };
+  });
+  return best;
+}
+function nearGate() {
+  const st = G.st, pl = G.pl;
+  let best = null;
+  (G.course.gates || []).forEach((gt, g) => {
+    if (st.gates[g].open) return;
+    const p = gt.sign, dx = p.x - pl.pos.x, dz = p.z - pl.pos.z, d = Math.hypot(dx, dz);
+    if (d < 40 && dx * -p.nx + dz * -p.nz > 0 && Math.abs(p.y - pl.pos.y) < 12 && (!best || d < best.d)) best = { g, d };
+  });
+  return best;
+}
 const platePos = (b, i) => { const p = G.course.positions[b] && G.course.positions[b].plates[i]; return p ? { x: p.x, y: p.y, z: p.z } : undefined; };
 
 // --------------------------------------------------------------------------------------- HUD
@@ -315,7 +387,7 @@ function drawBays() {
 // stand. Tab hides it.
 function drawBrief() {
   const st = G.st, el = $("#brief");
-  if (st.done || G.briefOff) { el.innerHTML = ""; return; }
+  if (st.done || G.briefOff || (st.running && (nearGate() || nearBridge()))) { el.innerHTML = ""; el.dataset.key = ""; return; }   // at a gate its question has the top of the screen
   el.classList.toggle("briefing", !!st.briefing);
   const b = st.bay, br = bayBrief(st, b), key = b + ":" + st.qi[b] + ":" + !!st.briefing;
   if (el.dataset.key === key) return;
@@ -337,13 +409,20 @@ function hud() {
 
   const bay = currentBay(st), q = bayQuestion(st, st.bay);
   const dist = bay ? Math.hypot(pl.pos.x - bay.box.x, pl.pos.z - bay.box.z) : 99;
-  $("#question").innerHTML = q && dist < 26 && !st.briefing ? `<small>${esc(q.sub)}</small>${esc(q.prompt)}` : "";
+  const ng = nearGate(), nb = !ng && nearBridge();
+  if (nb) {
+    const q = st.tfs[nb.b].q;
+    $("#question").innerHTML = `<small>True or false · shoot TRUE or FALSE for the bridge</small>${esc(q.prompt)} <b>${esc(q.claim)}</b>`;
+  } else if (ng) {
+    const gq = gateQuestion(st, ng.g), gs = st.gates[ng.g], lock = gateLocked(st, ng.g);
+    $("#question").innerHTML = `<small>Security gate · ${gs.locks > 1 ? gs.locks + " locks · " : ""}${lock ? "LOCKED " + (gs.lockUntil - st.t).toFixed(1) + " s" : esc(gq ? gq.sub : "")}</small>${esc(gq ? gq.prompt : "")}`;
+  } else $("#question").innerHTML = q && dist < 26 && !st.briefing ? `<small>${esc(q.sub)}</small>${esc(q.prompt)}` : "";
 
-  const g = st.gun;
+  const g = activeGun(st);
   const ammo = $("#ammo");
   if (g) {
     const rounds = (g.chamber ? 1 : 0) + (g.mag || 0);
-    ammo.innerHTML = `<span class="ch${g.chamber ? " on" : ""}"></span>` + Array.from({ length: CFG.MAG }, (_, i) => `<span class="rd${i < (g.mag || 0) ? " on" : ""}"></span>`).join("") +
+    ammo.innerHTML = `<span class="ch${g.chamber ? " on" : ""}"></span>` + Array.from({ length: gunCap(g) }, (_, i) => `<span class="rd${i < (g.mag || 0) ? " on" : ""}"></span>`).join("") +
       `<b>${rounds}</b>${g.mag === null ? "<i>no mag</i>" : ""}`;
   } else ammo.innerHTML = "";
 
@@ -359,7 +438,8 @@ function hud() {
 
   if (G.now > hintUntil) {
     let h = "";
-    if (st.running && bay && !g && Math.hypot(pl.pos.x - bay.table.x, pl.pos.z - bay.table.z) < CFG.PICKUP_RANGE) h = "E: pick up the pistol";
+    if (st.running && bay && !st.gun && Math.hypot(pl.pos.x - bay.table.x, pl.pos.z - bay.table.z) < CFG.PICKUP_RANGE) h = "E: pick up the " + bayGun(st, st.bay);
+    else if ((ng || nb) && !g) h = "Click: draw your sidearm";
     else if (g && g.slideBack && !g.drill) h = "Slide locked back. R: reload";
     else if (g && g.drill && st.t < g.lockUntil && g.anim && g.anim.kind === "fumble") h = "Fumbled it. From the top.";
     else if (g && g.drill) h = "Pick the next one in order: " + dr.steps[dr.pos].toLowerCase();
@@ -368,6 +448,8 @@ function hud() {
   }
   const hs = Math.hypot(pl.vel.x, pl.vel.z);
   $("#speed").textContent = (G.sprint ? "SPRINT · " : "") + hs.toFixed(1) + " m/s · " + Math.round(G.fps || 0) + " fps" + (R.scale < 1 ? " · " + Math.round(R.scale * 100) + "% res" : "");
+  document.body.classList.toggle("zapped", st.t < st.zapUntil);
+  { const h = G.pl.pos; let near = 99; for (const d of st.drones || []) if (d.alive) near = Math.min(near, Math.hypot(d.x - h.x, d.y - h.y, d.z - h.z)); SFX.hum(G.paused || !st.running ? 0 : Math.max(0, 1 - near / 25)); }
   const bt = G.st.bt > 0;
   document.body.classList.toggle("bullet", bt);
   if (bt) $("#bt i").style.width = (G.st.bt / CFG.BT_TIME * 100).toFixed(1) + "%";
@@ -412,6 +494,18 @@ function drainEvents() {
       else if (/Rack|Release/.test(e.step)) SFX.rack();
       else SFX.drop();
     }
+    if (e.kind === "bridgeOpen") { SFX.breaker(); SFX.shutter(); bridgeSet(G.course, e.bridge, true); R.bridges && R.bridges[e.bridge] && (R.bridges[e.bridge].out = 0.001); popup("BRIDGE", "ok"); }
+    if (e.kind === "bridgeLost") { SFX.lockout(); popup("WRONG: the long way", "no"); }
+    if (e.kind === "draw") G.sprint = false;   // drawing drops you to a walk (physics only reads sprint on the ground: air speed is kept)
+    if (e.kind === "draw" || e.kind === "holster") SFX.draw();
+    if (e.kind === "gateOpen") { SFX.breaker(); SFX.shutter(); gateDoor(G.course, e.gate, true); R.gates && R.gates[e.gate] && (R.gates[e.gate].rise = 0.001); popup("OPEN", "ok"); }
+    if (e.kind === "gateNext") { SFX.breaker(); popup(e.locks + " more", "ok"); }
+    if (e.kind === "lockout") { SFX.lockout(); popup("LOCKED " + CFG.GATE_LOCK + " s", "no"); }
+    if (e.kind === "spotted") { SFX.spotted(); hint("Spotted! The gate takes another lock (shoot the lamp)", 2); }
+    if (e.kind === "lightOut") SFX.glass();
+    if (e.kind === "drone") SFX.droneIn();
+    if (e.kind === "droneDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, e.what === "security" ? 0x1b1b1b : 0x9a9a9a, 16); }
+    if (e.kind === "zap") { SFX.zap(); camEvent(G.cam, "land", 9); hint("Zapped! Shoot the drones before they reach you", 1.4); }
     if (e.kind === "bay") { SFX.bay(); xmasEvent("bay"); drawBays(); if (!G.st.done) hint("Bay cleared. Move!", 1.6); }
     if (e.kind === "done") { SFX.done(); xmasEvent("done"); setTimeout(results, 900); }
   }
@@ -458,13 +552,14 @@ function frame(ts) {
       if (frozen) inp = { fwd: 0, right: 0, jump: false, jumpPressed: false, slide: false, yaw: G.pl.yaw };
       const vy0 = G.pl.vel.y, g0 = G.pl.onGround;
       stepPlayer(G.pl, inp, G.course.boxes, CFG.TICK);
+      if (!frozen) { stageWatch(G.st, G.pl, CFG.TICK); dronesTick(G.st, G.pl, CFG.TICK); }   // searchlights, drones
       if (!g0 && G.pl.onGround) G.landV = -vy0;          // how hard we hit, for the camera dip
       G.lastInp = inp;
       if (G.pl.pos.y < CFG.FALL_Y + (G.pl.lastPlat ? G.pl.lastPlat.max[1] : 0)) { if (G.st.mode === "range") spawnInBay(); else respawn(G.pl, G.course.spawn); G.st.falls++; }
       stageTick(G.st, CFG.TICK);
       if (G.st.running && G.st.mode === "course") ghostRecord(G.ghostRec, G.st.t, G.pl.pos, G.pl.yaw, poseOf(G.pl));
     }
-    G.adsK += (((G.ads || G.keys.has("KeyF")) && G.st.gun ? 1 : 0) - G.adsK) * Math.min(1, dt * 14);
+    G.adsK += (((G.ads || G.keys.has("KeyF")) && activeGun(G.st) ? 1 : 0) - G.adsK) * Math.min(1, dt * 14);
     G.kick *= Math.exp(-dt * 12);
     // Recoil and gun-kick springs (a touch under-damped: they snap back with a little overshoot).
     const spring = (o, p, v, k, c) => { o[v] += (-k * o[p] - c * o[v]) * Math.min(dt, 1 / 30); o[p] += o[v] * Math.min(dt, 1 / 30); };
@@ -472,7 +567,7 @@ function frame(ts) {
     spring(G.vk, "z", "zv", 420, 26); spring(G.vk, "rx", "rxv", 420, 24); spring(G.vk, "rz", "rzv", 300, 20);
     G.bloom *= Math.exp(-dt * CFG.BLOOM_DECAY);
     // Lean: Q / E (E only once the gun's in hand), smoothed, never through a wall.
-    const want = (G.keys.has("KeyE") && G.st.gun ? 1 : 0) - (G.keys.has("KeyQ") ? 1 : 0);
+    const want = (G.keys.has("KeyE") && activeGun(G.st) ? 1 : 0) - (G.keys.has("KeyQ") ? 1 : 0);
     const right = { x: Math.cos(G.pl.yaw), z: -Math.sin(G.pl.yaw) };
     const allow = want ? leanAllowed(G.pl, right, want, G.course.boxes) : 0;
     G.leanK += (allow - G.leanK) * Math.min(1, dt * 12);
@@ -553,6 +648,8 @@ async function results() {
     pb = r.best ? (r.prev ? ` · <b class="pb">New best</b> (was ${r.prev.total.toFixed(2)})` : ` · <b class="pb">First run on it</b>: your ghost races you next time`) : ` · best ${r.prev.total.toFixed(2)} (+${(total - r.prev.total).toFixed(2)})`;
   }
   $("#res-total").textContent = total.toFixed(2) + " s";
+  $("#next").textContent = G.kind === "colossians" ? (G.colN >= COL_N ? "Menu" : "Next stage") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
+  $("#next").disabled = G.kind === "advent" && G.door <= ADVENT_N && stageFor("advent", new Date(), 0, G.door + 1).locked;
   boardAfterRun(st.done && !BOT && RUN.stage.key && RUN.key === RUN.stage.key && st.mode === "course" ? { total, t: st.t, pen: st.penalties, ghost: G.ghostRec.s.slice() } : null);
   $("#res-split").innerHTML = esc(RUN.stage.label) + " · " + (st.mode === "range" ? "Range · " : "") + `${st.t.toFixed(2)} s on the clock + ${st.penalties} s penalties · ${st.log.reduce((n, e) => n + e.wrong.length, 0)} no-shoots · ${st.falls} falls` + pb;
   drawLog();
@@ -564,7 +661,7 @@ async function boardAfterRun(run) {
   const el = $("#board"), RUN = G.run, stage = RUN.stage.key;
   if (!stage) { el.classList.add("hidden"); return; }
   el.classList.remove("hidden");
-  const head = (RUN.stage.kind === "weekly" ? "This week's" : "Today's") + " board";
+  const head = RUN.stage.kind === "colossians" ? "Stage " + RUN.stage.door + " board" : RUN.stage.kind === "advent" ? (RUN.stage.door > ADVENT_N ? "Christmas Day" : "Door " + RUN.stage.door) + " board" : (RUN.stage.kind === "weekly" ? "This week's" : "Today's") + " board";
   const draw = (b, note = "") => {
     if (!b || !b.ok) { el.innerHTML = `<h3>${head}</h3><p class="dim">${note || "Can't reach the board (offline?). Your best is kept in this browser."}</p>`; return; }
     const rows = b.top.slice(0, 10);

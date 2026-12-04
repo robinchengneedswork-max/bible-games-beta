@@ -28,6 +28,19 @@ const CFG = {
   WALLJUMP_ALONG: 1.4,    // added along the wall when you kick off it
   SPEED_CAP: 15.5,
   KICKWALL_P: 0.85,
+  TF_P: 0.5,              // a true/false bridge gap on a leg (user 2026-12-04: "true, false, is this verse in this book")
+  GATE_P: 0.45,          // a second gate on a leg (every leg of a generated course has one)
+  GATE_LIGHT: 0.3,        // a gate's searchlight (user 2026-12-04: "more gates ... maybe without all of the security lights")            // chance a leg of a generated course has a security gate (world.js)
+  GATE_LOCK: 5,           // s the breakers stay locked after a wrong one (user 2026-12-04: "survive 5 extra seconds")
+  GATE_RANGE: 45,         // m: breakers further than this don't take hits
+  SPOT_TIME: 0.35,        // s in a searchlight's pool before it has you
+  SPOT_MAX: 2,            // the most extra locks searchlights can put on one gate
+  DRONE_FIRST: 7,         // s of clock before the first nuisance drone (drones.js)
+  DRONE_EVERY: [9, 15],   // s between them (seeded)
+  DRONE_SPEED: 7.5,       // m/s: a sprint (9) leaves one behind
+  DRONE_R: 0.5,           // m: hit ball
+  DRONE_ZAP_R: 0.9,       // m from your head: it zaps you
+  DRONE_ZAP: 1.1,         // s of static on the screen
   TURN_P: 0.75,           // chance the course turns 90 deg at a bay (away from its range); campaigns pass opts.turns        // chance a plain section (gap/climb/steps/stones/drop/fork/field) gets an optional wall along one edge
   SLIDE_FRICTION: 0.9,
   SLIDE_END: 2.6,
@@ -82,6 +95,14 @@ const CFG = {
 
   // the gun. Feel modelled on Destiny's (see CLAUDE.md "Gunplay"): a punchy kick that mostly comes
   // back, hip fire that blooms, aim-down-sights that's dead on, hit markers, a little bullet magnetism.
+  // A gun per bay (user 2026-12-04: "at the platforms you get a rifle / other gun and drop it after"). Bay 1 is
+  // always the pistol; the rest are seeded (stage.js assignBayGuns). hits = hits the right plate of a pick
+  // question takes; spread/kick scale the pistol's; ads = FOV down the sights; magnet = near-miss bend (rad).
+  GUNS: {
+    pistol:  { name: "pistol",  mag: 15, hits: 3, spread: 1,   kick: 1,    ads: 52, magnet: 0.011 },
+    rifle:   { name: "rifle",   mag: 20, hits: 2, spread: 0.5, kick: 0.6,  ads: 30, magnet: 0.007 },
+    shotgun: { name: "shotgun", mag: 6,  hits: 1, spread: 2.2, kick: 2.3,  ads: 60, magnet: 0.05 },
+  },
   MAG: 15,               // a real pistol magazine (user 2026-12-02: "larger more normally sized mags")
   HITS_RIGHT: 3,          // ...balanced by the right plate of a pick question taking this many hits (order plates: one each)
   SPREAD_HIP: 0.014,      // radians of random spread from the hip, standing (ADS removes it)

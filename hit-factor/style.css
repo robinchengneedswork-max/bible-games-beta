@@ -174,3 +174,17 @@ h2 { font: 44px/1 var(--heavy); margin: 0 0 6px; }
 #board .go { display: inline-block; width: auto; font-size: 16px !important; padding: 5px 14px !important; margin: 0; }
 #board a { color: inherit; }
 #kind-name .lead { display: inline; }
+
+/* the advent calendar on the menu */
+#door-row { display: none; }
+.card.advent #door-row { display: grid; }
+.card.advent .pick.rule, .card.advent .pick.seed { display: none; }
+#go:disabled { background: #999 !important; cursor: default; }
+#next:disabled { opacity: .5; cursor: default; }
+
+/* a drone's zap: static over the screen (drones.js) */
+#static { position: fixed; inset: 0; pointer-events: none; display: none; mix-blend-mode: multiply;
+  background: repeating-linear-gradient(0deg, rgba(0,0,0,.28) 0 2px, rgba(255,255,255,.1) 2px 4px), radial-gradient(circle, rgba(217,34,26,.15), rgba(0,0,0,.55));
+  animation: static-jit .08s steps(2) infinite; }
+body.zapped #static { display: block; }
+@keyframes static-jit { 0% { transform: translateY(0); opacity: .95; } 100% { transform: translateY(3px); opacity: .7; } }

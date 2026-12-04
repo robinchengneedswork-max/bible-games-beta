@@ -6,9 +6,10 @@
 // order. A slip is a fumble - the magazine hits the floor, a short lockout, and the drill starts over
 // with the same layout (the muscle memory is the point, as in Field Strip).
 
-function createGun() {
-  return { mag: null, chamber: false, slideBack: false, drill: null, lockUntil: 0, anim: null, shots: 0 };
+function createGun(kind = "pistol") {
+  return { kind, spec: CFG.GUNS[kind], mag: null, chamber: false, slideBack: false, drill: null, lockUntil: 0, anim: null, shots: 0 };
 }
+const gunCap = g => (g.spec || CFG.GUNS.pistol).mag;
 
 const gunRounds = g => (g.chamber ? 1 : 0) + (g.mag || 0);
 
@@ -38,11 +39,11 @@ function gunPick(g, slot, now) {
   // The manipulation this step is.
   const step = d.pos;
   if (d.kind === "ready") {
-    if (step === 0) g.mag = CFG.MAG;                                      // magazine in
+    if (step === 0) g.mag = gunCap(g);                                    // magazine in
     if (step === 2) { g.chamber = true; g.mag--; }                        // rack: a round chambered
   } else {
     if (step === 0) g.mag = null;                                         // drop the empty
-    if (step === 1) g.mag = CFG.MAG;                                      // fresh magazine
+    if (step === 1) g.mag = gunCap(g);                                    // fresh magazine
     if (step === 2 && !g.chamber) { g.chamber = true; g.mag--; g.slideBack = false; }   // slide release (a reload with one up the pipe keeps it)
   }
   g.anim = { kind: d.steps[step], t: now };
@@ -67,7 +68,7 @@ function gunFire(g, now) {
 // R: start the reload drill - any time the magazine isn't full (a reload with a round still chambered
 // keeps it), not mid-drill or mid-fumble.
 function gunStartReload(g, list, rng, now) {
-  if (g.drill || now < g.lockUntil || g.mag === CFG.MAG) return false;
+  if (g.drill || now < g.lockUntil || g.mag === gunCap(g)) return false;
   startDrill(g, "reload", list, rng, now);
   return true;
 }

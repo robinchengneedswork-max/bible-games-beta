@@ -40,7 +40,7 @@ const yawOf = d => Math.atan2(-d.x, -d.z);         // the yaw that looks along a
 function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
   const rng = mulberry(seed);
   const range = (a, b) => a + rng() * (b - a);
-  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [];
+  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [], gates = [], bridges = [];
   // A painted mark on a face: centre, face normal n, the direction its chevrons point (u), size along
   // u (w) and across (h), chevrons along/across (nu, nv). style: "chev" | "stripe" | "line".
   const mark = (c, n, u, w, h, nu, nv, style = "chev") => marks.push({ c, n, u, w, h, nu, nv, style });
@@ -598,6 +598,65 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     SEGMENTS.girders();
   };
   Object.defineProperty(SEGMENTS, "tower", { value: tower, enumerable: false });   // picked through steps only
+
+  // A security gate (user 2026-12-04: "each rooftop is a low-key firefight across to another side ... electronic
+  // breaking thingies that you have to break in order to open the security thing"): a wall across the roof you
+  // can't climb or go round, a roller shutter in it, four breaker panels over the shutter with a question's
+  // answers, its display above. Break the right one and the shutter goes up (stage.js); the wrong one locks
+  // all four for GATE_LOCK s. A searchlight on a pole sweeps the approach: caught in it, the gate takes one
+  // more lock (another question). Shoot the lamp and it's out. Not in the random pick: a course gets its gates
+  // from its own stream (below), a set piece by naming "gate".
+  //   rr: the random stream to build it from.
+  const gate = function (rr = rng) {
+    const R = (a, b) => a + rr() * (b - a);
+    const wid = R(6.5, 8), hw = wid / 2, len = 26, z0 = z, gz = z0 + 18, H = 8, dh = 3.4, dw = 3.4, id = gates.length;
+    plat(cx, y, z0, len, wid);
+    box(cx - hw - 2.5, y - 7, gz, cx - dw / 2, y + H, gz + 0.8, "gatewall");
+    box(cx + dw / 2, y - 7, gz, cx + hw + 2.5, y + H, gz + 0.8, "gatewall");
+    box(cx - dw / 2, y + dh, gz, cx + dw / 2, y + H, gz + 0.8, "gatewall");
+    const door = box(cx - dw / 2, y, gz + 0.25, cx + dw / 2, y + dh, gz + 0.55, "shutter", { gate: id });
+    const n = { x: 0, z: -1 };
+    const panels = [-2.85, -0.95, 0.95, 2.85].map(dx => ({ x: cx + dx, y: y + 5.05, z: gz - 0.04, w: 1.6, h: 1.05, n: { ...n } }));
+    const sign = { x: cx, y: y + 6.75, z: gz - 0.04, w: 7.4, h: 1.5, n: { ...n } };
+    const side = rr() < 0.5 ? -1 : 1, lz = z0 + R(4, 7), on = rr() < CFG.GATE_LIGHT;
+    if (on) box(cx + side * (hw + 1.1) - 0.15, y - 7, lz - 0.15, cx + side * (hw + 1.1) + 0.15, y + 7.6, lz + 0.15, "post");
+    const light = { lamp: { x: cx + side * (hw + 1.1) - side * 0.5, y: y + 7.9, z: lz }, c: { x: cx, z: z0 + (gz - z0) / 2 + 1 },
+      a: { x: hw - 0.9, z: 0 }, b: { x: 0, z: (gz - z0) / 2 - 3 }, y, on, r: 2.1, ph: R(0, 6.28), wa: R(0.7, 0.9), wb: R(0.31, 0.43) };
+    mark({ x: cx, y, z: gz - 1.6 }, UP, [1, 0, 0], wid, 0.3, 1, 1, "stripe");     // the hazard line in front of the shutter
+    gates.push({ id, door, panels, sign, light, y, len: gz - z0 });
+    wp(cx, z0 + 2.5);
+    wp(cx, gz - 4.5, "gate", { gate: id });
+    wp(cx, gz + 2.5);
+    wp(cx, z0 + len - 1);
+    z += len;
+  };
+  Object.defineProperty(SEGMENTS, "gate", { value: gate, enumerable: false });
+
+  // A true/false bridge (user 2026-12-04: "true, false, is this verse in this book, and then hitting it will add
+  // like a bridge or like some goodie that will make your running faster"): a gap too wide to jump; over the far
+  // side a sign with a verse and a claim ("In Colossians?") and two plates, TRUE and FALSE. Shoot the right one
+  // and a bridge slides out across the gap; the wrong one (or none) and it's the pit and the ladder (bail). One
+  // shot decides. The bridge box is in place as built (the bot runs it); main.js pulls it until it's earned.
+  const tfgap = function (rr = rng) {
+    const R = (a, b) => a + rr() * (b - a);
+    const wid = 6, g = R(11, 12.5), z0 = z, zA = z0 + 12, zB = zA + g, id = bridges.length;
+    plat(cx, y, z0, 12, wid);
+    plat(cx, y, zB, 9, wid);
+    const deck = box(cx - 0.95, y - 0.3, zA, cx + 0.95, y, zB, "bridge", { bridge: id });
+    const n = { x: 0, z: -1 }, py = y + 3.6, pz = zB + 4;
+    const panels = [1.25, -1.25].map(dx => ({ x: cx + dx, y: py, z: pz, w: 2.1, h: 1.1, n: { ...n } }));   // TRUE on your left as you run at it (+z: your left is +x)
+    const sign = { x: cx, y: py + 1.75, z: pz, w: 6.2, h: 2.1, n: { ...n } };
+    bail(cx - wid / 2, cx + wid / 2, zA, zB, y - R(5, 6), { x: cx, w: wid, z: zB, top: y });
+    mark({ x: cx, y, z: zA - 0.4 }, UP, [1, 0, 0], wid, 0.3, 1, 1, "stripe");
+    bridges.push({ id, deck, panels, sign, y, zA, zB });
+    wp(cx, z0 + 2);
+    wp(cx, zA - 1, "tf", { bridge: id });
+    wp(cx, zA + g / 2);
+    wp(cx, zB + 2);
+    wp(cx, zB + 8);
+    z = zB + 9;
+  };
+  Object.defineProperty(SEGMENTS, "tfgap", { value: tfgap, enumerable: false });
   const kinds = Object.keys(SEGMENTS);
   // Kick walls (user 2026-12-04: "a lot more random walls that we can wall run boost ... the three steps up
   // can have a wall somewhere"): optional tower faces along the outer edge of the plain sections. Never
@@ -627,20 +686,31 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
   let legB = 0;
   const s0 = opts.firstSide || (trng() < 0.5 ? 1 : -1);   // which side bay 1's range is on (then they alternate): so the first turn goes either way
   const legs = [];
-  const snap = () => ({ b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, p: positions.length });
-  let start = { b: 0, w: 0, m: 0, r: 0, l: 0, p: 0 }, q = 0, O = { x: 0, z: 0 };   // leg 0 takes the start pad too
+  const snap = () => ({ b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, p: positions.length, g: gates.length, t: bridges.length });
+  let start = { b: 0, w: 0, m: 0, r: 0, l: 0, p: 0, g: 0, t: 0 }, q = 0, O = { x: 0, z: 0 };
+  const tfrng = mulberry(seed ^ 0x2f6b4a1d);   // true/false bridges: their own stream too
+  // Gates on a generated course: their own stream (like kick walls and turns), so the rest is as it was.
+  const grng = mulberry(seed ^ 0x3c6ef372);   // leg 0 takes the start pad too
   for (let p = 0; p < bays; p++) {
     if (p > 0) { start = snap(); cx = 0; z = 0; }      // a new leg: local origin at the entry edge, heading +z
     legB = start.b;
-    // Five obstacles before each bay, never the same one twice running.
+    // Five obstacles before each bay, never the same one twice running - or, for a set-piece level (the
+    // advent calendar, advent.js), the pieces its script names (opts.segs[p], a list of SEGMENTS keys).
     let last = null;
-    for (let k = 0; k < 5; k++) {
+    const script = opts.segs && opts.segs[p];
+    // Gates (user 2026-12-04: "add more gates on the run"): one after the 1st or 2nd piece, sometimes a second after the 4th.
+    const gateAt = script || opts.gates === false ? [] : [1 + Math.floor(grng() * 2), ...(grng() < CFG.GATE_P ? [4] : [])];
+    const tfAt = script || opts.gates === false ? -1 : tfrng() < CFG.TF_P ? 2 + Math.floor(tfrng() * 2) : -1;
+    for (let k = 0; k < (script ? script.length : 5); k++) {
       const pick = kinds.filter(x => x !== last);
-      last = pick[Math.floor(rng() * pick.length)];
+      last = script ? script[k] : pick[Math.floor(rng() * pick.length)];
+      if (!SEGMENTS[last]) throw new Error("generateCourse: no segment " + last);
       seg = last;
       const b0 = boxes.length, zA = z;
-      SEGMENTS[last]();
+      SEGMENTS[last](last === "gate" || last === "tfgap" ? mulberry(seed * 31 + p * 7 + k) : undefined);
       kickwall(last, b0, zA, z);
+      if (gateAt.includes(k)) { seg = "gate"; SEGMENTS.gate(grng); }
+      if (k === tfAt) { seg = "tfgap"; SEGMENTS.tfgap(tfrng); }
     }
 
     const s = p % 2 ? -s0 : s0;                 // which side the range is on (local +x or -x)
@@ -653,7 +723,7 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     // The range (bay.js): plates at near / mid / far, and cover - a barricade to lean round, a port to
     // crouch for - checked for sight lines from the box. Then the range floor out to the far steel, and
     // a berm behind it.
-    const lay = layBay(rng, p, { y, s, box: shootBox, boxes: boxes.slice(legB) });
+    const lay = layBay(rng, p, { y, s, box: shootBox, boxes: boxes.slice(legB), close: !!opts.close });
     for (const c of lay.covers) boxes.push(c);
     const edge = cx + s * wid / 2;
     const far = bx + s * (lay.far + 3);
@@ -682,16 +752,16 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     legs.push(leg);
     z += len;
   }
-  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, spawn, legs });
+  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, gates, bridges, spawn, legs });
 }
 
 // Dress each leg as city in its own frame (one street level for the whole course), then turn and move it into
 // place, then drop any dressing that one leg put on top of another.
-const SNAP = { boxes: "b", waypoints: "w", marks: "m", rigs: "r", ladders: "l", positions: "p" };
+const SNAP = { boxes: "b", waypoints: "w", marks: "m", rigs: "r", ladders: "l", positions: "p", gates: "g", bridges: "t" };
 function placeLegs(C) {
   const ground = C.boxes.filter(b => b.kind === "plat" || b.kind === "range");
   const street = Math.min(...ground.map(b => b.max[1])) - 40;
-  const out = { boxes: [], waypoints: [], positions: [], marks: [], rigs: [], ladders: [], deco: [] };
+  const out = { boxes: [], waypoints: [], positions: [], marks: [], rigs: [], ladders: [], gates: [], bridges: [], deco: [] };
   const owner = new Map(), wpLeg = new Map();         // dressing / waypoint -> leg index (for the clean-up)
   C.legs.forEach((L, li) => {
     const sl = k => C[k].slice(L.start[SNAP[k]], L.end[SNAP[k]]);
@@ -727,6 +797,23 @@ function placeLegs(C) {
     }
     for (const l of sl("ladders")) { const p = xfPt(l.x, l.z, X); l.x = p.x; l.z = p.z; l.d = heading; out.ladders.push(l); }
     for (const r of sub.rigs) { r.xf = X; out.rigs.push(r); }   // drawn in their own frame (render.js / xmas.js apply r.xf)
+    for (const g of sl("gates")) {   // its boxes moved with the rest; the points and facings here
+      const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; if (o.n) o.n = xfVec(o.n.x, o.n.z, X); };
+      g.panels.forEach(mv); mv(g.sign); mv(g.light.lamp); mv(g.light.c);
+      g.light.a = xfVec(g.light.a.x, g.light.a.z, X); g.light.b = xfVec(g.light.b.x, g.light.b.z, X);
+      for (const p of g.panels.concat(g.sign)) { p.nx = p.n.x; p.nz = p.n.z; }
+      g.closed = { min: g.door.min.slice(), max: g.door.max.slice() };
+      g.leg = li;
+      out.gates.push(g);
+    }
+    for (const t of sl("bridges")) {
+      const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; o.n = xfVec(o.n.x, o.n.z, X); o.nx = o.n.x; o.nz = o.n.z; };
+      t.panels.forEach(mv); mv(t.sign);
+      t.dir = heading;
+      t.closed = { min: t.deck.min.slice(), max: t.deck.max.slice() };
+      t.leg = li;
+      out.bridges.push(t);
+    }
     for (const p of sub.positions) {
       const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; };
       mv(p.box); mv(p.table); mv(p.tree);
@@ -749,7 +836,30 @@ function placeLegs(C) {
   out.deco.push({ type: "street", y: street, min: [Math.min(...xs) - 300, street, Math.min(...zs) - 300], max: [Math.max(...xs) + 300, street, Math.max(...zs) + 300] });
   out.boxes.ladders = out.ladders;   // physics reads them from here (stepPlayer gets the boxes)
   const last = C.legs[C.legs.length - 1];
-  return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs,
+  return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs, gates: out.gates, bridges: out.bridges,
     ladders: out.ladders, spawn: C.spawn, deco: out.deco, street, legs: C.legs.map(L => ({ q: L.q, O: L.O, turn: L.turn })),
     length: C.legs.reduce((a, L) => a + L.len, 0) };
+}
+
+// Open or shut a gate's shutter: open, its box drops out of the world (physics and bullets go through);
+// shut, it's back where the course built it. start() shuts them all; stage events open them.
+// A true/false bridge: across the gap (open) or out of the world (not earned yet / missed).
+function bridgeSet(course, i, open) {
+  const t = course.bridges && course.bridges[i];
+  if (!t) return;
+  t.open = !!open;
+  if (open) { t.deck.min = t.closed.min.slice(); t.deck.max = t.closed.max.slice(); }
+  else { t.deck.min = [t.closed.min[0], -1e4, t.closed.min[2]]; t.deck.max = [t.closed.max[0], -1e4 + 0.01, t.closed.max[2]]; }
+}
+function gateDoor(course, i, open) {
+  const g = course.gates && course.gates[i];
+  if (!g) return;
+  g.open = !!open;
+  if (open) { g.door.min = [g.closed.min[0], -1e4, g.closed.min[2]]; g.door.max = [g.closed.max[0], -1e4 + 0.01, g.closed.max[2]]; }
+  else { g.door.min = g.closed.min.slice(); g.door.max = g.closed.max.slice(); }
+}
+// Where a gate's searchlight is pointing at time t (stage clock): a slow Lissajous over the approach deck.
+function lightSpot(L, t) {
+  const sa = Math.sin(t * L.wa + L.ph), sb = Math.sin(t * L.wb + L.ph * 1.7);
+  return { x: L.c.x + L.a.x * sa + L.b.x * sb, y: L.y, z: L.c.z + L.a.z * sa + L.b.z * sb };
 }

@@ -94,7 +94,8 @@ function layBay(rng, index, at) {
     const covers = [];
     const cover = (x0, y0, z0, x1, y1, z1, part) => covers.push({ min: [Math.min(x0, x1), y0, z0], max: [Math.max(x0, x1), y1, z1], kind: "barricade", part });
     // Distances: a mix, always at least one near and one far.
-    const bands = ["near", "far", ...[0, 1].map(() => ["near", "mid", "far"][Math.floor(rng() * 3)])].sort(() => rng() - 0.5);
+    let bands = ["near", "far", ...[0, 1].map(() => ["near", "mid", "far"][Math.floor(rng() * 3)])].sort(() => rng() - 0.5);
+    if (at.close) bands = bands.map(b => b === "far" ? "mid" : b);   // long answers (Colossians): nothing past mid range
     let portSpan = null;
     if (kind === "barricade" || kind === "both") {
       // A tall panel just past the front of the box: lean round it.
