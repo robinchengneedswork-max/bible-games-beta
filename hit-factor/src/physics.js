@@ -198,6 +198,7 @@ function stepPlayer(pl, input, boxes, dt) {
 
   // Jump (buffered, with coyote time). Out of a slide it keeps the slide's speed.
   if (pl.jumpBuf > 0 && (pl.onGround || pl.coyote > 0) && freeAt(pl, boxes, pl.pos, CFG.STAND_H)) {
+    pl.hops = pl.onGround && (pl.groundT || 0) < 0.05 ? (pl.hops || 0) + 1 : 0;   // straight back up off a landing: a bunny-hop chain (the ghost's Naruto run)
     pl.vel.y = CFG.JUMP_V;
     pl.onGround = false;
     pl.coyote = 0;
@@ -208,6 +209,8 @@ function stepPlayer(pl, input, boxes, dt) {
     pl.events.push("jump");
   }
 
+  pl.groundT = pl.onGround ? (pl.groundT || 0) + dt : 0;
+  if (pl.onGround && pl.groundT > 0.15) pl.hops = 0;
   if (pl.onGround) {
     // Friction (very little in a slide), then accelerate toward the wish direction.
     // Let go of the keys and you plant your feet (STOP_FRICTION): small steps stay small, e.g. in a shooting box.

@@ -40,7 +40,10 @@ const yawOf = d => Math.atan2(-d.x, -d.z);         // the yaw that looks along a
 function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
   const rng = mulberry(seed);
   const range = (a, b) => a + rng() * (b - a);
-  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [], gates = [], bridges = [];
+  const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [], gates = [], bridges = [], sentries = [], mechs = [], halls = [], choices = [], checkpoints = [], shells = [], nests = [], barriers = [];
+  // Checkpoints (user 2026-12-06: "visible checkpoints we can ... run through to activate"): a hologram frame at the start of
+  // every piece (and past a hall's doors); a shot puts you back at the last one you ran through (enemies.js shotDown).
+  const cp = (w = 7) => checkpoints.push({ x: cx, y, z: z + 1.2, w, d: { x: 0, z: 1 } });
   // A painted mark on a face: centre, face normal n, the direction its chevrons point (u), size along
   // u (w) and across (h), chevrons along/across (nu, nv). style: "chev" | "stripe" | "line".
   const mark = (c, n, u, w, h, nu, nv, style = "chev") => marks.push({ c, n, u, w, h, nu, nv, style });
@@ -657,6 +660,215 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     z = zB + 9;
   };
   Object.defineProperty(SEGMENTS, "tfgap", { value: tfgap, enumerable: false });
+
+  // Indoors (user 2026-12-05: "indoors, closer spaces where the mantling and crouching under pipes and boxes is for
+  // quick routing to hit or run from enemies"; 2026-12-06 after playing it: "the hallway i can just go around",
+  // "still very press w", "we want to use it to add more recall"; picked: pick-the-door + breaker doorways, two levels,
+  // change directions). Walls, a full ceiling, no roof beside it (city.js). The route through:
+  //   1. a corridor down one side (side s) with a piece in it (slide / vault / mantle);
+  //   2. a cross-room the full width: its far wall has FOUR labelled doorways - two on the floor across on the other
+  //      side, two up on a mezzanine on this side (a crate step, then mantle). The question hangs over the room; the
+  //      right door lets you through, a wrong one slams its shutter as you reach it (course.choices, enemies.js);
+  //   3. a room beyond: the high doors open onto a catwalk (drop off its end), the low ones onto the floor; a pipe run
+  //      to slide under, then the way out is a breaker doorway (a security gate, course.gates, as outdoors).
+  // Ceiling sentries in each part. Not in the random pick: courses get halls from their own stream.
+  const hall = function (rr = rng) {
+    const R = (a, b) => a + rr() * (b - a);
+    const hw = 8, T = 0.5, H = 7.5, MH = 2.8, z0 = z, id = halls.length, s = rr() < 0.5 ? -1 : 1;
+    // The corridor lines up with the run in (user 2026-12-06: "the entrance to the indoor sections doesnt always line up with
+    // platform"): the hall sits off to one side so its corridor's centre line is where you're running; the next piece
+    // carries on from its exit (cx is left at the hall's centre).
+    const lx = cx;
+    cx = cx - s * hw / 2;
+    const zL = z0 + T + 14, zC = zL + 7.5, zW = zC + T, zG = zW + 22, L = zG + 0.8 + 3 - z0;
+    plat(cx, y, z0, L, 2 * hw + 2 * T).indoor = true;                // city.js puts no roof slab beside it
+    box(cx - hw - T, y, z0, cx - hw, y + H, zG + 0.8, "hallwall");
+    box(cx + hw, y, z0, cx + hw + T, y + H, zG + 0.8, "hallwall");
+    box(cx - hw - T, y + H, z0, cx + hw + T, y + H + 0.6, zG + 0.8, "ceiling");
+    // A wall across from x0 to x1 at zz with holes [xa, xb, ya, yb] (relative heights).
+    const wallX = (zz, d, holes, x0 = cx - hw, x1 = cx + hw) => {
+      const hs = holes.slice().sort((a, b) => a[0] - b[0]);
+      let x = x0;
+      for (const [a, b, ya, yb] of hs) {
+        if (a > x) box(x, y, zz, a, y + H, zz + d, "hallwall");
+        if (ya > 0) box(a, y, zz, b, y + ya, zz + d, "hallwall");
+        box(a, y + yb, zz, b, y + H, zz + d, "hallwall");
+        x = b;
+      }
+      if (x < x1) box(x, y, zz, x1, y + H, zz + d, "hallwall");
+    };
+    wallX(z0, T, [[lx - 1.6, lx + 1.6, 0, 3.3]]);                    // in, at the corridor
+    box(Math.min(cx, cx - s * hw), y, z0 + T, Math.max(cx, cx - s * hw), y + H, zL, "hallwall");   // the other half is solid: a corridor
+    wp(lx, z0 + T + 0.8);
+    checkpoints.push({ x: lx, y, z: z0 + T + 1, w: hw - 0.6, d: { x: 0, z: 1 } });   // in the corridor (the other half is solid)
+    // 1. The corridor's piece.
+    const piece = (k, zz, px, phw) => {
+      seg = "hall:" + k;
+      if (k === "pipes") {               // a pipe run at waist height: slide under it
+        box(px - phw, y + 1.2, zz + 3, px + phw, y + 1.6, zz + 3.5, "pipe");
+        box(px - phw, y + 3.75, zz + 2.6, px + phw, y + 4, zz + 2.85, "pipe");
+        mark({ x: px, y: y + 1.4, z: zz + 3 }, [0, 0, -1], [0, -1, 0], 0.4, phw * 1.6, 1, 6);
+        wp(px, zz + 0.4, "slide"); wp(px, zz + 5.6, "stand"); wp(px, zz + 6.3);
+      } else if (k === "crates") {       // a vault line, and a stack at one side to hide behind
+        const t = rr() < 0.5 ? -1 : 1;
+        box(px - phw, y, zz + 3, px + phw, y + 0.95, zz + 4.2, "crate");
+        box(Math.min(px + t * phw, px + t * (phw - 2.4)), y + 0.95, zz + 3, Math.max(px + t * phw, px + t * (phw - 2.4)), y + 2.2, zz + 4.2, "crate");
+        mark({ x: px, y: y + 0.475, z: zz + 3 }, [0, 0, -1], UP, 0.7, phw, 1, 3);
+        wp(px, zz + 1.6, "jump"); wp(px, zz + 6.3);
+      } else if (k === "duct") {         // a duct hung to waist height, wall to wall: slide
+        box(px - phw, y + 1.25, zz + 2.5, px + phw, y + H, zz + 4.8, "duct");
+        mark({ x: px, y: y + 1.55, z: zz + 2.5 }, [0, 0, -1], [0, -1, 0], 0.5, phw * 1.6, 1, 6);
+        wp(px, zz + 0.4, "slide"); wp(px, zz + 6.1, "stand"); wp(px, zz + 6.4);
+      } else {                           // a crate stack to mantle, with a crawl-hole at one side
+        const t = rr() < 0.5 ? -1 : 1, hole = 1.7, he = px + t * (phw - hole);
+        box(t > 0 ? px - phw : he, y, zz + 2.4, t > 0 ? he : px + phw, y + 1.5, zz + 5, "crate");
+        box(t > 0 ? he : px - phw, y + 1.1, zz + 2.4, t > 0 ? px + phw : he, y + 1.5, zz + 5, "crate");
+        mark({ x: px - t * 1, y: y + 0.75, z: zz + 2.4 }, [0, 0, -1], UP, 1.2, phw * 0.8, 1, 3);
+        wp(px - t * 1, zz + 1.3, "jump"); wp(px - t * 1, zz + 6.3);
+      }
+    };
+    const kinds = ["pipes", "crates", "duct", "stack"];
+    piece(kinds[Math.floor(rr() * kinds.length)], z0 + T + 3, lx, hw / 2);
+    seg = "hall";
+    wp(lx, zL + 1.4);
+    // 2. The cross-room and its four doors. High (mezzanine) on side s, low across on side -s.
+    const mz0 = zC - 2.4;
+    box(Math.min(cx + s * 0.5, cx + s * hw), y, mz0, Math.max(cx + s * 0.5, cx + s * hw), y + MH, zC, "crate");   // the mezzanine
+    const stepX = cx + s * 4.2;
+    box(stepX - 1.1, y, mz0 - 1.7, stepX + 1.1, y + 1.3, mz0, "crate");                                               // the step up
+    mark({ x: stepX, y: y + 0.65, z: mz0 - 1.7 }, [0, 0, -1], UP, 1.3, 2.2, 1, 3);
+    mark({ x: stepX, y: y + 1.3 + (MH - 1.3) / 2, z: mz0 }, [0, 0, -1], UP, MH - 1.3, 2.2, 1, 3);
+    const dw = 2.6, lowH = 3.3, highH = 3.0;
+    const doorXs = [cx - s * 2.4, cx - s * 6.0, cx + s * 2.4, cx + s * 6.0];   // low, low, high, high
+    const doors = doorXs.map((x, i) => {
+      const high = i >= 2, y0 = high ? MH : 0, h = high ? highH : lowH;
+      return { x, high, y0: y + y0, h, w: dw, hole: [x - dw / 2, x + dw / 2, y0, y0 + h] };
+    });
+    wallX(zC, T, doors.map(d => d.hole));
+    const cid = choices.length, n = { x: 0, z: -1 };
+    choices.push({ id: cid, hall: id, y,
+      doors: doors.map((d, i) => ({ i, high: d.high, c: { x: d.x, y: d.y0 + d.h / 2, z: zC }, n: { ...n }, w: d.w, h: d.h, y0: d.y0,
+        box: box(d.x - d.w / 2, d.y0, zC + 0.1, d.x + d.w / 2, d.y0 + d.h, zC + T - 0.1, "doorshut", { choice: cid, door: i }),
+        label: { x: d.x, y: d.y0 + d.h + 0.42, z: zC - 0.04, w: 2.9, h: 0.7, n: { ...n } } })),
+      sign: { x: cx, y: y + H - 0.95, z: zL + 2.2, w: 6.4, h: 1.3, n: { ...n } } });
+    // The bot's way: one of the four (seeded). Shutters stand open as built (main.js / enemies.js slam the wrong ones).
+    const pick = Math.floor(rr() * 4), pd = doors[pick];
+    if (!pd.high) {
+      wp(pd.x, zL + 3.2, null, { dl: { x: Math.sign(pd.x - lx), z: 0 } });
+      wp(pd.x, zW + 1.2);
+    } else {
+      wp(stepX, mz0 - 3.4);
+      wp(stepX, mz0 - 2.2, "jump");                 // onto the step
+      wp(stepX, mz0 - 0.6, "jump");                 // and up onto the mezzanine
+      wp(stepX, zC - 1.2);
+      if (Math.abs(pd.x - stepX) > 0.5) wp(pd.x, zC - 1.2, null, { dl: { x: Math.sign(pd.x - stepX), z: 0 } });
+      wp(pd.x, zW + 1.2);
+    }
+    // 3. Beyond: the catwalk behind the high doors (drop off its end), the floor behind the low ones.
+    const cw = box(Math.min(cx + s * 0.5, cx + s * hw), y + MH - 0.3, zW, Math.max(cx + s * 0.5, cx + s * hw), y + MH, zW + 7, "catwalk");
+    void cw;
+    if (pd.high) { wp(pd.x, zW + 6.2); wp(pd.x, zW + 8.6); }
+    else wp(pd.x, zW + 4);
+    checkpoints.push({ x: cx, y, z: zW + 3, w: 2 * hw, d: { x: 0, z: 1 } });   // past the doors: a shot in here doesn't cost you them again
+    // A pipe run across the whole room to slide under, then the breaker doorway.
+    piece("pipes", zW + 8.6, cx, hw);
+    seg = "hall";
+    const gid = gates.length, gdw = 3.4, gdh = 3.4;
+    wallX(zG, 0.8, [[cx - gdw / 2, cx + gdw / 2, 0, gdh]]);
+    const door = box(cx - gdw / 2, y, zG + 0.25, cx + gdw / 2, y + gdh, zG + 0.55, "shutter", { gate: gid });
+    const gpanels = [-2.85, -0.95, 0.95, 2.85].map(dx => ({ x: cx + dx, y: y + 4.25, z: zG - 0.04, w: 1.6, h: 1.05, n: { ...n } }));
+    const gsign = { x: cx, y: y + 5.75, z: zG - 0.04, w: 7.4, h: 1.5, n: { ...n } };
+    const light = { lamp: { x: cx, y: y + H - 0.5, z: zG - 3 }, c: { x: cx, z: zG - 6 }, a: { x: 0, z: 0 }, b: { x: 0, z: 0 }, y, on: false, r: 2.1, ph: 0, wa: 0.8, wb: 0.4 };
+    mark({ x: cx, y, z: zG - 1.6 }, UP, [1, 0, 0], 2 * hw, 0.3, 1, 1, "stripe");
+    gates.push({ id: gid, door, panels: gpanels, sign: gsign, light, y, len: zG - zW, indoor: true });
+    wp(cx, zG - 4.5, "gate", { gate: gid });
+    wp(cx, zG + 2.5);
+    // Sentries: the corridor's far end, over the cross-room (across from the step), over the pipe room.
+    const sy = y + H - 0.45;
+    sentries.push({ x: lx - s * 2.2, y: sy, z: zL - 1.2, hall: id });
+    sentries.push({ x: cx - s * (hw - 1.3), y: sy, z: zL + 1.2, hall: id });
+    sentries.push({ x: cx + (rr() < 0.5 ? -1 : 1) * (hw - 1.3), y: sy, z: zG - 2.2, hall: id });
+    halls.push({ id, min: [cx - hw, y, z0], max: [cx + hw, y + H, zG + 0.8], y, H });
+    // It's inside a building (user: "we want it to be actually inside the next building"): city.js draws this shell as the
+    // tower's facade round it (the doorway in, the breaker doorway out) and floors above.
+    shells.push({ x0: cx - hw - T, x1: cx + hw + T, z0, z1: zG + 0.8, y, top: y + H + 0.6, front: [lx - 1.6, lx + 1.6, 3.3], back: [cx - gdw / 2, cx + gdw / 2, gdh] });
+    z = z0 + L;
+  };
+  Object.defineProperty(SEGMENTS, "hall", { value: hall, enumerable: false });
+
+  // The mech's warehouse (user 2026-12-05: "kinda big mechas where you have to shoot the right parts in order ... QTE finishes";
+  // 2026-12-06: "you go into a building and the door closes behind you, the bot actually chases you and the warehouse has boxes
+  // and a gantry 2f around the edges"). Inside the next building (a shell, city.js): in through a doorway in line with the run;
+  // when the mech wakes the shutter behind you comes down. Crate stacks for cover off a clear centre aisle, a gantry round three
+  // walls 4.2 m up (crate steps at the front corners, then a mantle). The way out is the door in the back wall, open once it's
+  // down. enemies.js runs the fight (it chases you round the floor, round the crates). The bot has both doors open.
+  const arena = function (rr = rng) {
+    const R = (a, b) => a + rr() * (b - a);
+    const hw = 13, T = 0.5, H = 13.5, GY = 4.2, GW = 2.6, len = 54, z0 = z, zB = z0 + len, id = mechs.length;
+    // 2F at the back (user 2026-12-07: "need some cover on the 2f and stairs to 2f so robot can come up"): a mezzanine MD deep
+    // across the back wall at the gantry's height, crates on it for cover, and wide stairs up to it that the mech climbs too.
+    const MD = 9, zM = zB - MD, SL = 7.2, SW = 5, ss = rr() < 0.5 ? -1 : 1, sxc = cx + ss * R(4.5, 6.5);
+    const dw = 3.6, dh = 3.6, xw = 3.4, xh = 3.4;
+    plat(cx, y, z0, len + 0.8 + 4, 2 * hw + 2 * T).indoor = true;            // its floor, and 4 m out the back
+    box(cx - hw - T, y, z0, cx - hw, y + H, zB + 0.8, "hallwall");
+    box(cx + hw, y, z0, cx + hw + T, y + H, zB + 0.8, "hallwall");
+    box(cx - hw - T, y + H, z0, cx + hw + T, y + H + 0.6, zB + 0.8, "ceiling");
+    // In: a doorway in line with the run, and the shutter that comes down behind you (built open: enemies.js shuts it).
+    box(cx - hw, y, z0, cx - dw / 2, y + H, z0 + T, "hallwall");
+    box(cx + dw / 2, y, z0, cx + hw, y + H, z0 + T, "hallwall");
+    box(cx - dw / 2, y + dh, z0, cx + dw / 2, y + H, z0 + T, "hallwall");
+    const entry = box(cx - dw / 2, y, z0 + 0.1, cx + dw / 2, y + dh, z0 + T - 0.1, "mechentry", { mech: id });
+    // Out: the back wall, its door shut till the mech is down.
+    box(cx - hw, y, zB, cx - xw / 2, y + H, zB + 0.8, "gatewall");
+    box(cx + xw / 2, y, zB, cx + hw, y + H, zB + 0.8, "gatewall");
+    box(cx - xw / 2, y + xh, zB, cx + xw / 2, y + H, zB + 0.8, "gatewall");
+    const door = box(cx - xw / 2, y, zB + 0.25, cx + xw / 2, y + xh, zB + 0.55, "mechdoor", { mech: id });
+    mark({ x: cx, y, z: zB - 1.6 }, UP, [1, 0, 0], 2 * hw, 0.3, 1, 1, "stripe");
+    // The gantry: both sides and the back, 4.2 m up; crate steps up to it at the two front corners.
+    box(cx - hw, y + GY - 0.3, z0 + T, cx - hw + GW, y + GY, zB, "catwalk");
+    box(cx + hw - GW, y + GY - 0.3, z0 + T, cx + hw, y + GY, zB, "catwalk");
+    box(cx - hw + GW, y + GY - 0.3, zM, cx + hw - GW, y + GY, zB, "catwalk");                     // the mezzanine (2F)
+    const NS = 12;                                                                                   // its stairs: 12 x 0.35 m
+    for (let k = 0; k < NS; k++) box(sxc - SW / 2, y, zM - SL + k * SL / NS, sxc + SW / 2, y + GY * (k + 1) / NS, zM - SL + (k + 1) * SL / NS, "stairs");
+    // Cover up there: low crates near its front edge, a taller stack further back, none at the top of the stairs.
+    for (const [fx, fz, w, d, h] of [[-0.75, 2.2, 2.2, 1.4, 1.2], [-0.25, 2.6, 1.6, 1.6, 1.2], [0.2, 2.2, 2.2, 1.4, 1.2], [0.7, 2.4, 1.8, 1.4, 1.2], [-0.45, 6.2, 2.4, 2.4, 2.6], [0.45, 6.4, 1.6, 1.6, 2.2]]) {
+      const x = cx + fx * (hw - GW - 1.6), zc = zM + fz;
+      if (Math.abs(x - sxc) < SW / 2 + 2.4 && fz < 4.5) continue;
+      box(x - w / 2, y + GY, zc - d / 2, x + w / 2, y + GY + h, zc + d / 2, "crate");
+    }
+    for (const sd of [-1, 1]) {
+      const x0 = cx + sd * (hw - GW), x1 = cx + sd * (hw - GW - 2.2), zs = z0 + 7;
+      box(Math.min(x0, x1), y, zs, Math.max(x0, x1), y + 1.4, zs + 2.2, "crate");
+      box(Math.min(x0, x1), y, zs + 2.2, Math.max(x0, x1), y + 2.8, zs + 4.4, "crate");
+      mark({ x: (x0 + x1) / 2, y: y + 0.7, z: zs }, [0, 0, -1], UP, 1.4, 2.2, 1, 3);
+    }
+    // Cover: crate stacks off the centre aisle (|x - cx| > 3.4), not under the gantry steps.
+    const crate = (x, zc, w, d, h) => box(x - w / 2, y, zc - d / 2, x + w / 2, y + h, zc + d / 2, "crate");
+    for (const [zc, side] of [[z0 + 15, 1], [z0 + 19, -1], [z0 + 25, 1], [z0 + 29, -1], [z0 + 35, 1], [z0 + 38, -1]]) {
+      const x = cx + side * R(4.6, 8.4), big = rr() < 0.55;
+      if (zc > zM - SL - 4 && Math.abs(x - sxc) < SW / 2 + 3.5) continue;                       // the stairs' foot stays clear
+      crate(x, zc + R(-1, 1), big ? 2.4 : 1.6, big ? 2.4 : 1.6, big ? 2.4 : 1.2);
+      if (big && rr() < 0.5) crate(x + side * 0.2, zc, 1.4, 1.4, 3.6);           // a taller stack on it
+    }
+    checkpoints.push({ x: cx, y, z: z0 + T + 2.2, w: dw, d: { x: 0, z: 1 } });      // just inside: a hit never leaves you outside a shut door
+    // A rifle up on the gantry, one mag in it (user 2026-12-07: "warehouse can have a gun that we can parkour to that has like one
+    // mag in it"): partway along one side, against the wall - up the crate steps, along the gantry, E.
+    const rs = rr() < 0.5 ? -1 : 1, rack = { x: cx + rs * (hw - 0.45), y: y + GY, z: z0 + R(20, 30), out: { x: -rs, z: 0 } };
+    mechs.push({ id, door, entry, rack, y, home: { x: cx, z: z0 + 33 }, along: { x: 1, z: 0 }, face: { x: 0, z: -1 }, span: 5, wake: { x: cx, z: z0 + 4 },
+      zone: { min: [cx - hw + 0.6, y - 1, z0 + T + 2.6], max: [cx + hw - 0.6, y + H, zB - 0.6] },
+      // Where it can stand off the floor (enemies.js mechGround): the mezzanine, and its stairs as a ramp.
+      mezz: { x0: cx - hw + GW, x1: cx + hw - GW, z0: zM, z1: zB, y: y + GY },
+      stairs: { x0: sxc - SW / 2, x1: sxc + SW / 2, z0: zM - SL, z1: zM, y0: y, y1: y + GY, up: { x: 0, z: 1 } } });   // up: the way they climb
+    shells.push({ x0: cx - hw - T, x1: cx + hw + T, z0, z1: zB + 0.8, y, top: y + H + 0.6, front: [cx - dw / 2, cx + dw / 2, dh], back: [cx - xw / 2, cx + xw / 2, xh] });
+    wp(cx, z0 - 1);
+    wp(cx, z0 + 4);
+    wp(cx, z0 + 22);
+    wp(cx, zB - 3, "mech", { mech: id });
+    wp(cx, zB + 2.5);
+    wp(cx, zB + 0.8 + 3.4);
+    z = zB + 0.8 + 4;
+  };
+  Object.defineProperty(SEGMENTS, "arena", { value: arena, enumerable: false });
   const kinds = Object.keys(SEGMENTS);
   // Kick walls (user 2026-12-04: "a lot more random walls that we can wall run boost ... the three steps up
   // can have a wall somewhere"): optional tower faces along the outer edge of the plain sections. Never
@@ -682,15 +894,42 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     if (mz1 - mz0 > 2) mark({ x: edge - side * 0.02, y: yr, z: (mz0 + mz1) / 2 }, [-side, 0, 0], FWD, mz1 - mz0, 0.6, Math.round((mz1 - mz0) / 1.6), 1);
   };
 
+  // Drone nests (user 2026-12-06: "tie nuisance drone spawn to different parts of the level geometry instead of ... time ... id
+  // rather they like hide behind the low ridge every so often and pop up to surprise me"): on NEST_P of plain pieces, a low parapet
+  // along one edge of a wide deck, a drone crouched behind it, off the route. Own stream: the rest of the course is as before.
+  const nrng = mulberry(seed ^ 0x2545f491);
+  const nest = (kind, b0, w0) => {
+    if (!KICKABLE.includes(kind) || nrng() > CFG.NEST_P) return;
+    const decks = boxes.slice(b0).filter(b => b.kind === "plat" && b.max[0] - b.min[0] >= 3.5 && b.max[2] - b.min[2] >= 4);
+    if (!decks.length) return;
+    // Try its decks (from a seeded one) and both edges (from a seeded side) until one's clear: a kick wall often has one edge.
+    const wps = waypoints.slice(w0), first = Math.floor(nrng() * decks.length), side0 = nrng() < 0.5 ? -1 : 1;
+    for (let k = 0; k < decks.length * 2; k++) {
+      const d = decks[(first + (k >> 1)) % decks.length], side = k % 2 ? -side0 : side0, yT = d.max[1];
+      // The parapet stands just OUTSIDE the deck's edge (the deck is never narrowed): a low wall from the deck's underside up.
+      const x0 = side > 0 ? d.max[0] : d.min[0] - 0.4, x1 = x0 + 0.4, zc = (d.min[2] + d.max[2]) / 2, z0 = zc - 1.5, z1 = zc + 1.5;
+      if (wps.some(w => w.x > x0 - 0.8 && w.x < x1 + 0.8 && w.z > z0 - 2 && w.z < z1 + 2)) continue;     // never on the running line
+      const ox0 = side > 0 ? x0 : x0 - 1.6, ox1 = side > 0 ? x1 + 1.6 : x1;                              // it and the air behind it
+      if (boxes.slice(b0).some(b => b !== d && b.max[1] > yT - 1.2 && b.min[1] < yT + 1.1 && ox0 < b.max[0] + 0.3 && ox1 > b.min[0] - 0.3 && z0 < b.max[2] + 0.5 && z1 > b.min[2] - 0.5)) continue;
+      box(x0, yT - 1.2, z0, x1, yT + 1.05, z1, "parapet");
+      nests.push({ x: side > 0 ? x1 + 0.9 : x0 - 0.9, y: yT + 0.35, z: zc, out: { x: side, z: 0 } });   // behind it, just over the edge
+      return;
+    }
+  };
   const trng = mulberry(seed ^ 0x7e2a9d03);           // turns: own stream, so each leg's layout is the same either way
   let legB = 0;
   const s0 = opts.firstSide || (trng() < 0.5 ? 1 : -1);   // which side bay 1's range is on (then they alternate): so the first turn goes either way
   const legs = [];
-  const snap = () => ({ b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, p: positions.length, g: gates.length, t: bridges.length });
-  let start = { b: 0, w: 0, m: 0, r: 0, l: 0, p: 0, g: 0, t: 0 }, q = 0, O = { x: 0, z: 0 };
+  const snap = () => ({ b: boxes.length, w: waypoints.length, m: marks.length, r: rigs.length, l: ladders.length, p: positions.length, g: gates.length, t: bridges.length, s: sentries.length, x: mechs.length, h: halls.length, c: choices.length, k: checkpoints.length, sh: shells.length, n: nests.length, br: barriers.length });
+  let start = { b: 0, w: 0, m: 0, r: 0, l: 0, p: 0, g: 0, t: 0, s: 0, x: 0, h: 0, c: 0, k: 0, sh: 0, n: 0, br: 0 }, q = 0, O = { x: 0, z: 0 };
   const tfrng = mulberry(seed ^ 0x2f6b4a1d);   // true/false bridges: their own stream too
   // Gates on a generated course: their own stream (like kick walls and turns), so the rest is as it was.
   const grng = mulberry(seed ^ 0x3c6ef372);   // leg 0 takes the start pad too
+  // Halls and the mech (user 2026-12-05): their own streams too. A hall on HALL_P of legs (after the first piece),
+  // one mech arena on MECH_P of courses, on a seeded leg, just before its bay.
+  const hrng = mulberry(seed ^ 0x1f83d9ab), mrng = mulberry(seed ^ 0x5be0cd19);
+  const gen = !opts.segs && opts.gates !== false;
+  const mechLeg = gen && opts.mech !== false && (opts.mech || mrng() < CFG.MECH_P) ? Math.floor(mrng() * bays) : -1;
   for (let p = 0; p < bays; p++) {
     if (p > 0) { start = snap(); cx = 0; z = 0; }      // a new leg: local origin at the entry edge, heading +z
     legB = start.b;
@@ -701,25 +940,46 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     // Gates (user 2026-12-04: "add more gates on the run"): one after the 1st or 2nd piece, sometimes a second after the 4th.
     const gateAt = script || opts.gates === false ? [] : [1 + Math.floor(grng() * 2), ...(grng() < CFG.GATE_P ? [4] : [])];
     const tfAt = script || opts.gates === false ? -1 : tfrng() < CFG.TF_P ? 2 + Math.floor(tfrng() * 2) : -1;
+    const hallAt = gen && opts.halls !== false && (opts.halls || hrng() < CFG.HALL_P) ? 0 : -1;
     for (let k = 0; k < (script ? script.length : 5); k++) {
       const pick = kinds.filter(x => x !== last);
       last = script ? script[k] : pick[Math.floor(rng() * pick.length)];
       if (!SEGMENTS[last]) throw new Error("generateCourse: no segment " + last);
       seg = last;
-      const b0 = boxes.length, zA = z;
-      SEGMENTS[last](last === "gate" || last === "tfgap" ? mulberry(seed * 31 + p * 7 + k) : undefined);
+      const b0 = boxes.length, zA = z, w0 = waypoints.length;
+      cp();
+      SEGMENTS[last](["gate", "tfgap", "hall", "arena"].includes(last) ? mulberry(seed * 31 + p * 7 + k) : undefined);
       kickwall(last, b0, zA, z);
-      if (gateAt.includes(k)) { seg = "gate"; SEGMENTS.gate(grng); }
-      if (k === tfAt) { seg = "tfgap"; SEGMENTS.tfgap(tfrng); }
+      nest(last, b0, w0);
+      if (gateAt.includes(k)) { seg = "gate"; cp(); SEGMENTS.gate(grng); }
+      if (k === tfAt) { seg = "tfgap"; cp(); SEGMENTS.tfgap(tfrng); }
+      if (k === hallAt) { seg = "hall"; SEGMENTS.hall(hrng); }   // the hall puts its own (in its corridor, not on its centre line)
     }
+    if (p === mechLeg) { seg = "arena"; cp(); SEGMENTS.arena(mrng); }
 
     const s = p % 2 ? -s0 : s0;                 // which side the range is on (local +x or -x)
     const len = 16, wid = 14, z0 = z;
     plat(cx, y, z0, len, wid);
     const bx = cx + s * 4, bz = z0 + 8;
     const shootBox = { x: bx, y, z: bz, half: 1.5 };
-    const table = { x: bx, y: y + 0.9, z: bz - 2.1 };
-    box(table.x - 0.6, y, table.z - 0.4, table.x + 0.6, y + 0.9, table.z + 0.4, "table");
+    // The bay's gun, a bonus (user 2026-12-07: "just somewhere in the scene we can grab on the way in instead of on a pedestal"):
+    // on a low crate just inside the bay, off the running line, on the side away from the steel.
+    const table = { x: cx - s * 2.4, y: y + 0.45, z: z0 + 2.6 };
+    box(table.x - 0.55, y, table.z - 0.4, table.x + 0.55, y + 0.45, table.z + 0.4, "crate");
+    // Out of the bay: straight on, or a turn away from the range (never one that would head back down the course). Decided
+    // here (same stream, same order as before) so the security installation can go up before the range is laid.
+    const want = opts.turns ? !!opts.turns[p] : p < bays - 1 && trng() < CFG.TURN_P;
+    const turn = want && p < bays - 1 && qcs(q - s)[0] >= 0;
+    // The security installation (user 2026-12-07: "add more stuff to make it look like an actual security installment? think
+    // dishonored wall of light guard posts"): a generator at each end of the field, a guard booth in a corner - solid, in the
+    // bay's corners off the running line, and down BEFORE the range is laid so no target ends up behind them.
+    if (p < bays - 1) {
+      const gen = (x, zc) => box(x - 0.6, y, zc - 0.6, x + 0.6, y + 1.35, zc + 0.6, "generator");
+      if (turn) { gen(cx - s * (wid / 2 - 1.0), z0 + 1.4); gen(cx - s * (wid / 2 - 1.0), z0 + len - 1.4); }
+      else { gen(cx - (wid / 2 - 1.0), z0 + len - 1.2); gen(cx + (wid / 2 - 1.0), z0 + len - 1.2); }
+      const bxx = turn ? cx + s * (wid / 2 - 1.3) : cx - s * (wid / 2 - 1.3), bzz = turn ? z0 + len - 1.5 : z0 + len - 3.5;
+      box(bxx - 1.1, y, bzz - 1.1, bxx + 1.1, y + 2.6, bzz + 1.1, "booth", { face: turn ? { x: -s, z: 0 } : { x: s, z: 0 } });
+    }
     // The range (bay.js): plates at near / mid / far, and cover - a barricade to lean round, a port to
     // crouch for - checked for sight lines from the box. Then the range floor out to the far steel, and
     // a berm behind it.
@@ -727,17 +987,42 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     for (const c of lay.covers) boxes.push(c);
     const edge = cx + s * wid / 2;
     const far = bx + s * (lay.far + 3);
-    box(Math.min(edge, far), y - 1.2, z0 - 1, Math.max(edge, far), y, z0 + len + 1, "range");
-    box(Math.min(far, far + s * 2), y, z0 - 2, Math.max(far, far + s * 2), y + 6.5, z0 + len + 2, "berm");
+    const zEnd = p < bays - 1 && !turn ? z0 + len - 0.36 : z0 + len + 1;   // a bay with a field straight ahead: the range stops at it
+    box(Math.min(edge, far), y - 1.2, z0 - 1, Math.max(edge, far), y, zEnd, "range");
+    box(Math.min(far, far + s * 2), y, z0 - 2, Math.max(far, far + s * 2), y + 6.5, zEnd + 1, "berm");
     const plates = lay.plates;
     const sign = { x: far - s * 0.2, y: y + 4.4, z: bz, w: 12, h: 2.1, nx: -s };
     positions.push({ index: p, side: s, layout: lay.kind, box: shootBox, table, plates, sign, platform: { z0, z1: z0 + len, cx, y },
-      tree: { x: cx - s * 6.1, z: z0 + 1.3 } });
+      tree: { x: cx - s * 6.1, z: turn && p < bays - 1 ? z0 + 4.4 : z0 + 1.3 } });   // (clear of a turned bay's generator)
     wp(cx, z0 + 4);
     wp(bx, bz, "box", { bay: p });
-    // Out of the bay: straight on, or a turn away from the range (never one that would head back down the course).
-    const want = opts.turns ? !!opts.turns[p] : p < bays - 1 && trng() < CFG.TURN_P;
-    const turn = want && p < bays - 1 && qcs(q - s)[0] >= 0;
+    // The containment field across the way out (user 2026-12-07: "break the security system ... that power some sort of
+    // containment field that we need to destroy to move on"): solid till the bay's cleared. Built open (the bot, the tests); main.js
+    // shuts it for a run, opens it on "bay". Not after the last bay.
+    if (p < bays - 1) {
+      // No way round it (user 2026-12-07: "make it so ambitious speed runners cant just get around the gate"): the solid box runs from
+      // 9 m under the deck (the city's roof ledges beside it) to 30 m over it (no climbing it), at least 5 m past both deck edges, and
+      // on a straight exit across the whole range out past the berm (no running out along the range floor and jumping round). The
+      // pylons stand at the deck's edges (a, b); past them the wall's drawn fainter out to the box's ends (wa, wb).
+      // A flat-out jump covers ~11 m (0.69 s in the air at the 15.5 m/s cap), more off a drop; under 8 m down is a fall. So: 16 m.
+      const FH = 4.2, DN = 9, UP = 30, OUT = 16, T = 0.35, wall = (x0, z0_, x1, z1) => box(Math.min(x0, x1), y - DN, Math.min(z0_, z1), Math.max(x0, x1), y + UP, Math.max(z0_, z1), "barrier", { bay: p });
+      let parts, a, b2, wings;
+      if (turn) {
+        // A U round the way out: the wall of light along the bay's side, and a cap at each end of the bay running OUT m away from
+        // the course (so nothing on the way in is cut, and there's no going round either end).
+        const xp = cx - s * wid / 2, xo = xp - s * OUT;
+        parts = [wall(xp, z0, xp - s * T, z0 + len), wall(xp, z0 - T, xo, z0), wall(xp, z0 + len, xo, z0 + len + T)];
+        a = { x: xp, z: z0 + 0.5 }; b2 = { x: xp, z: z0 + len - 0.5 };
+        wings = [[{ x: xp, z: z0 - T / 2 }, { x: xo, z: z0 - T / 2 }], [{ x: xp, z: z0 + len + T / 2 }, { x: xo, z: z0 + len + T / 2 }]];
+      } else {
+        // Straight on: one wall across, OUT m past both deck edges, and on the range side out past the berm.
+        const rangeOut = Math.abs(far - cx) + 4, xL = cx - (s < 0 ? Math.max(rangeOut, wid / 2 + OUT) : wid / 2 + OUT), xR = cx + (s > 0 ? Math.max(rangeOut, wid / 2 + OUT) : wid / 2 + OUT);
+        parts = [wall(xL, z0 + len - T, xR, z0 + len)];
+        a = { x: cx - wid / 2 + 0.3, z: z0 + len - 0.17 }; b2 = { x: cx + wid / 2 - 0.3, z: z0 + len - 0.17 };
+        wings = [[{ x: xL, z: z0 + len - 0.17 }, { x: a.x, z: a.z }], [{ x: b2.x, z: b2.z }, { x: xR, z: z0 + len - 0.17 }]];
+      }
+      barriers.push({ bay: p, boxes: parts, a, b: b2, wings, y, h: FH });
+    }
     const leg = { start, q, O, X: { q, ox: O.x, oz: O.z }, end: null, len: z0 + len, turn };
     if (turn) {
       wp(cx - s * (wid / 2 - 1.2), bz, null, { dl: { x: -s, z: 0 } });
@@ -752,21 +1037,21 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     legs.push(leg);
     z += len;
   }
-  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, gates, bridges, spawn, legs });
+  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, gates, bridges, sentries, mechs, halls, choices, checkpoints, shells, nests, barriers, spawn, legs });
 }
 
 // Dress each leg as city in its own frame (one street level for the whole course), then turn and move it into
 // place, then drop any dressing that one leg put on top of another.
-const SNAP = { boxes: "b", waypoints: "w", marks: "m", rigs: "r", ladders: "l", positions: "p", gates: "g", bridges: "t" };
+const SNAP = { boxes: "b", waypoints: "w", marks: "m", rigs: "r", ladders: "l", positions: "p", gates: "g", bridges: "t", sentries: "s", mechs: "x", halls: "h", choices: "c", checkpoints: "k", shells: "sh", nests: "n", barriers: "br" };
 function placeLegs(C) {
   const ground = C.boxes.filter(b => b.kind === "plat" || b.kind === "range");
   const street = Math.min(...ground.map(b => b.max[1])) - 40;
-  const out = { boxes: [], waypoints: [], positions: [], marks: [], rigs: [], ladders: [], gates: [], bridges: [], deco: [] };
+  const out = { boxes: [], waypoints: [], positions: [], marks: [], rigs: [], ladders: [], gates: [], bridges: [], deco: [], sentries: [], mechs: [], halls: [], choices: [], checkpoints: [], nests: [], barriers: [] };
   const owner = new Map(), wpLeg = new Map();         // dressing / waypoint -> leg index (for the clean-up)
   C.legs.forEach((L, li) => {
     const sl = k => C[k].slice(L.start[SNAP[k]], L.end[SNAP[k]]);
     const sub = { seed: C.seed + li * 7919, boxes: sl("boxes"), waypoints: sl("waypoints"), positions: sl("positions"), rigs: sl("rigs"),
-      spawn: li === 0 ? C.spawn : { x: 0, z: -4 }, length: L.len, streetY: street };
+      spawn: li === 0 ? C.spawn : { x: 0, z: -4 }, length: L.len, streetY: street, shells: sl("shells") };
     const own = sub.boxes.length;
     dressCity(sub);
     const X = L.X, heading = xfVec(0, 1, X);
@@ -814,6 +1099,33 @@ function placeLegs(C) {
       t.leg = li;
       out.bridges.push(t);
     }
+    for (const se of sl("sentries")) { const q = xfPt(se.x, se.z, X); se.x = q.x; se.z = q.z; se.leg = li; out.sentries.push(se); }
+    for (const b of sl("barriers")) {   // its boxes moved with the rest; its points here, then open it (main.js shuts it for a run)
+      for (const e of [b.a, b.b, ...b.wings.flat()]) { const q = xfPt(e.x, e.z, X); e.x = q.x; e.z = q.z; }
+      b.closed = b.boxes.map(x => ({ min: x.min.slice(), max: x.max.slice() })); b.leg = li; out.barriers.push(b); barrierSet(b, true);
+    }
+    for (const n of sl("nests")) { const q = xfPt(n.x, n.z, X); n.x = q.x; n.z = q.z; n.out = xfVec(n.out.x, n.out.z, X); n.leg = li; out.nests.push(n); }
+    for (const k of sl("checkpoints")) { const q = xfPt(k.x, k.z, X); k.x = q.x; k.z = q.z; k.d = xfVec(k.d.x, k.d.z, X); k.leg = li; out.checkpoints.push(k); }
+    for (const ch of sl("choices")) {   // pick-the-door: the shutters moved with the boxes; points and facings here, then open them
+      const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; if (o.n) { o.n = xfVec(o.n.x, o.n.z, X); o.nx = o.n.x; o.nz = o.n.z; } };
+      for (const d of ch.doors) { mv(d.c); d.n = xfVec(d.n.x, d.n.z, X); mv(d.label); d.closed = { min: d.box.min.slice(), max: d.box.max.slice() }; }
+      mv(ch.sign);
+      ch.leg = li; out.choices.push(ch);
+      ch.doors.forEach((d, i) => doorShut(ch, i, false));
+    }
+    for (const h of sl("halls")) { const a = xfAABB(h.min, h.max, X); h.min = a.min; h.max = a.max; h.leg = li; out.halls.push(h); }
+    for (const m of sl("mechs")) {   // the door moved with the boxes
+      const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; };
+      mv(m.home); mv(m.wake); m.along = xfVec(m.along.x, m.along.z, X); m.face = xfVec(m.face.x, m.face.z, X);
+      if (m.rack) { mv(m.rack); m.rack.out = xfVec(m.rack.out.x, m.rack.out.z, X); }
+      m.closed = { min: m.door.min.slice(), max: m.door.max.slice() };
+      if (m.zone) { const a = xfAABB(m.zone.min, m.zone.max, X); m.zone = { min: a.min, max: a.max }; }
+      const xr = r => { const a = xfAABB([r.x0, 0, r.z0], [r.x1, 0, r.z1], X); r.x0 = a.min[0]; r.z0 = a.min[2]; r.x1 = a.max[0]; r.z1 = a.max[2]; };
+      if (m.mezz) xr(m.mezz);
+      if (m.stairs) { xr(m.stairs); const u = xfVec(m.stairs.up.x, m.stairs.up.z, X); m.stairs.up = { x: Math.round(u.x), z: Math.round(u.z) }; }
+      if (m.entry) { m.entryClosed = { min: m.entry.min.slice(), max: m.entry.max.slice() }; mechEntry(m, false); }   // built open
+      m.leg = li; out.mechs.push(m);
+    }
     for (const p of sub.positions) {
       const mv = o => { const q = xfPt(o.x, o.z, X); o.x = q.x; o.z = q.z; };
       mv(p.box); mv(p.table); mv(p.tree);
@@ -829,14 +1141,20 @@ function placeLegs(C) {
   const legOf = new Map(); C.legs.forEach((L, li) => C.boxes.slice(L.start.b, L.end.b).forEach(b => legOf.set(b, li)));
   const hits = (o, li, m) => course.some(b => legOf.get(b) !== li && o.min[0] < b.max[0] + m && o.max[0] > b.min[0] - m && o.min[2] < b.max[2] + m && o.max[2] > b.min[2] - m)
     || out.waypoints.some(w => wpLeg.get(w) !== li && o.min[0] - m < w.x && o.max[0] + m > w.x && o.min[2] - m < w.z && o.max[2] + m > w.z);
-  out.boxes = out.boxes.filter(b => !owner.has(b) || !hits(b, owner.get(b), 1.5));
+  const dropped = out.boxes.filter(b => owner.has(b) && hits(b, owner.get(b), 1.5));
+  // A wall-run tower that lost any of its solid body to that (e.g. a mech arena's end wall on the leg before) is drawn
+  // as just its wall, and its other face boxes go too: never a building you can clip into (user 2026-12-04).
+  const bare = new Set(dropped.filter(b => b.towerOf).map(b => b.towerOf));
+  for (const w of bare) delete w.vis;
+  out.boxes = out.boxes.filter(b => !dropped.includes(b) && !(b.towerOf && bare.has(b.towerOf)));
   out.deco = out.deco.filter(d => d.type === "body" || !hits(d, owner.get(d), 3));
   // One street under the lot.
   const xs = out.boxes.flatMap(b => [b.min[0], b.max[0]]), zs = out.boxes.flatMap(b => [b.min[2], b.max[2]]);
   out.deco.push({ type: "street", y: street, min: [Math.min(...xs) - 300, street, Math.min(...zs) - 300], max: [Math.max(...xs) + 300, street, Math.max(...zs) + 300] });
   out.boxes.ladders = out.ladders;   // physics reads them from here (stepPlayer gets the boxes)
   const last = C.legs[C.legs.length - 1];
-  return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs, gates: out.gates, bridges: out.bridges,
+  return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs, gates: out.gates, bridges: out.bridges, sentries: out.sentries, mechs: out.mechs, halls: out.halls, choices: out.choices, nests: out.nests, barriers: out.barriers,
+    checkpoints: out.checkpoints.filter(k => out.boxes.some(b => (b.plat || b.kind === "range") && Math.abs(b.max[1] - k.y) < 0.05 && k.x > b.min[0] && k.x < b.max[0] && k.z > b.min[2] && k.z < b.max[2])),   // only over a floor
     ladders: out.ladders, spawn: C.spawn, deco: out.deco, street, legs: C.legs.map(L => ({ q: L.q, O: L.O, turn: L.turn })),
     length: C.legs.reduce((a, L) => a + L.len, 0) };
 }
@@ -850,6 +1168,40 @@ function bridgeSet(course, i, open) {
   t.open = !!open;
   if (open) { t.deck.min = t.closed.min.slice(); t.deck.max = t.closed.max.slice(); }
   else { t.deck.min = [t.closed.min[0], -1e4, t.closed.min[2]]; t.deck.max = [t.closed.max[0], -1e4 + 0.01, t.closed.max[2]]; }
+}
+// A bay's containment field: down (out of the world) or up across the way out.
+function barrierSet(b, open) {
+  if (!b) return;
+  b.open = !!open;
+  b.boxes.forEach((x, i) => {
+    const c = b.closed[i];
+    if (open) { x.min = [c.min[0], -1e4, c.min[2]]; x.max = [c.max[0], -1e4 + 0.01, c.max[2]]; }
+    else { x.min = c.min.slice(); x.max = c.max.slice(); }
+  });
+}
+// A pick-the-door doorway (a hall's choice): open (out of the world) or slammed shut across the doorway.
+function doorShut(choice, i, shut) {
+  const d = choice && choice.doors[i];
+  if (!d) return;
+  d.shut = !!shut;
+  if (shut) { d.box.min = d.closed.min.slice(); d.box.max = d.closed.max.slice(); }
+  else { d.box.min = [d.closed.min[0], -1e4, d.closed.min[2]]; d.box.max = [d.closed.max[0], -1e4 + 0.01, d.closed.max[2]]; }
+}
+// A warehouse's way in: open, or shut behind you when its mech wakes (enemies.js).
+function mechEntry(m, shut) {
+  if (!m || !m.entry) return;
+  m.entryShut = !!shut;
+  const c = m.entryClosed;
+  if (shut) { m.entry.min = c.min.slice(); m.entry.max = c.max.slice(); }
+  else { m.entry.min = [c.min[0], -1e4, c.min[2]]; m.entry.max = [c.max[0], -1e4 + 0.01, c.max[2]]; }
+}
+// A mech arena's door: open once its mech is down (stage events), or for the bot.
+function mechDoor(course, i, open) {
+  const m = course.mechs && course.mechs[i];
+  if (!m) return;
+  m.open = !!open;
+  if (open) { m.door.min = [m.closed.min[0], -1e4, m.closed.min[2]]; m.door.max = [m.closed.max[0], -1e4 + 0.01, m.closed.max[2]]; }
+  else { m.door.min = m.closed.min.slice(); m.door.max = m.closed.max.slice(); }
 }
 function gateDoor(course, i, open) {
   const g = course.gates && course.gates[i];

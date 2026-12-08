@@ -188,3 +188,94 @@ h2 { font: 44px/1 var(--heavy); margin: 0 0 6px; }
   animation: static-jit .08s steps(2) infinite; }
 body.zapped #static { display: block; }
 @keyframes static-jit { 0% { transform: translateY(0); opacity: .95; } 100% { transform: translateY(3px); opacity: .7; } }
+
+/* Focus (user 2026-12-05: "right click for bullet time as a recharging resource"): a meter under the crosshair,
+   shown on courses with enemies; while it runs, the bullet-time vignette (without its label). */
+#focus { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: .75; }
+#focus b { display: block; font: 12px var(--heavy); letter-spacing: 4px; color: var(--ink); }
+#focus i { display: block; width: 180px; height: 5px; margin: 4px auto 2px; background: rgba(0,0,0,.18); }
+#focus u { display: block; height: 100%; width: 100%; background: #3b6fd9; }
+#focus small { font: 11px var(--body); color: #555; }
+#focus.on { opacity: 1; } #focus.on u { background: var(--red); } #focus.low u { background: #999; }
+body.focus #bt { opacity: .85; }
+body.focus:not(.bullet) #bt b, body.focus:not(.bullet) #bt i { display: none; }
+/* The mech finisher: a question on keys 1-4 in deep slow motion. */
+/* Low on the screen (2026-12-07) so the mech and the cuts on it stay in view above it. */
+#qte { position: absolute; left: 50%; bottom: 5%; transform: translateX(-50%); width: min(720px, 88vw); padding: 14px 20px 12px;
+  background: rgba(16,16,16,.86); color: #f4f4f4; border-top: 6px solid var(--red); text-align: center; pointer-events: none; }
+#qte small { display: block; font: 13px var(--heavy); letter-spacing: 4px; color: #ff8a80; margin-bottom: 8px; }
+#qte h2 { margin: 0 0 12px; font: 700 23px 'Segoe UI', sans-serif; }
+#qte .opts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#qte .opts div { background: #262626; padding: 9px 10px; font: 700 18px 'Segoe UI', sans-serif; text-align: left; }
+#qte kbd { display: inline-block; min-width: 26px; margin-right: 10px; padding: 2px 6px; background: var(--red); color: #fff; font: 16px var(--heavy); text-align: center; }
+#qte .time { height: 4px; margin-top: 14px; background: var(--red); transform-origin: left; }
+#qte .pips { margin-top: 8px; font: 14px var(--heavy); letter-spacing: 6px; color: #888; }
+
+/* The AR layer (ar.js): answers pinned over their targets, always upright and readable. Under the rest of the HUD. */
+#ar { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.ar-tag { position: absolute; left: 0; top: 0; will-change: transform; transform-origin: 50% 100%; max-width: 300px; padding: 5px 12px 6px;
+  background: rgba(14, 14, 14, .84); color: #fff; font: 700 21px var(--body); line-height: 1.2; text-align: center; white-space: normal;
+  border-left: 3px solid var(--red); border-right: 3px solid var(--red); }
+.ar-tag::after { content: ""; position: absolute; left: 50%; top: 100%; width: 2px; height: var(--lead, 9px); margin-left: -1px; background: var(--red); }
+.ar-tag.below { transform-origin: 50% 0; }
+.ar-tag.below::after { top: auto; bottom: 100%; }
+.ar-tag small { margin-left: 5px; font: 14px var(--heavy); color: #ff8a80; letter-spacing: 1px; }
+.ar-tag b { font: 19px var(--heavy); color: #ff8a80; }
+.ar-tag.dead { opacity: .45; text-decoration: line-through; border-color: #777; }
+.ar-tag.dead::after { background: #777; }
+.ar-tag.done { background: rgba(70, 70, 70, .8); border-color: #999; }
+.ar-tag.lock { color: #ff8a80; border-color: #ff5a4a; background: rgba(60, 10, 8, .85); }
+/* In the box or not, at the bay. */
+#boxind { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); padding: 3px 10px; font: 13px var(--heavy); letter-spacing: 3px;
+  color: #fff; background: rgba(217, 34, 26, .9); pointer-events: none; }
+#boxind.in { background: rgba(30, 30, 30, .85); color: #8ef0a0; }
+
+/* Slow motion, any kind (focus, a drill's bullet time, the finisher): the world drains of colour and the edges close in
+   (user 2026-12-06: "make bullet time more obvious"). The red of the steel and the lasers still reads through. */
+#view { transition: filter .25s ease-out; }
+body.slowmo #view { filter: saturate(.3) contrast(1.25) brightness(.9); }
+#slowfx { position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s;
+  box-shadow: inset 0 0 240px 90px rgba(8, 14, 30, .62), inset 0 0 0 3px rgba(217, 34, 26, .55); }
+body.slowmo #slowfx { opacity: 1; }
+
+/* Help text only a tutorial shows (G.tutorial; ?tutorial for now). */
+.tut { display: none; }
+body.tutorial .tut { display: inline; }
+
+/* Finisher strokes (2026-12-07): a streak sweeping across the screen, a white flash; a throw: a red jolt. */
+.slashfx { position: fixed; left: 50%; top: var(--y); width: 170vw; height: 10px; margin-left: -85vw; pointer-events: none; z-index: 30;
+  background: linear-gradient(90deg, transparent, rgba(255,60,40,.0) 20%, #fff 50%, rgba(255,60,40,.9) 60%, transparent 85%);
+  box-shadow: 0 0 22px 6px rgba(255,70,50,.55); border-radius: 50%;
+  transform: rotate(var(--a)) translateX(var(--from)) scaleY(.4); opacity: 0; animation: slashfx .46s cubic-bezier(.2,.9,.3,1) forwards; }
+@keyframes slashfx { 0% { opacity: 0; } 12% { opacity: 1; transform: rotate(var(--a)) translateX(calc(var(--from) * .4)) scaleY(1); }
+  55% { opacity: 1; transform: rotate(var(--a)) translateX(0) scaleY(.6); } 100% { opacity: 0; transform: rotate(var(--a)) translateX(calc(var(--from) * -.5)) scaleY(.1); } }
+body.slashflash #view { animation: slashflash .22s ease-out; }
+@keyframes slashflash { 0% { filter: brightness(2.2) contrast(1.3); } 100% { filter: none; } }
+body.thrown::after { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 29; animation: thrown .6s ease-out forwards;
+  box-shadow: inset 0 0 160px 40px rgba(230,30,20,.75); }
+@keyframes thrown { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Shot down (main.js deathStart / deathEnd, user 2026-12-07: "more dramatic if we die to robot"): a red hit flash, the world drained
+   and dark, KILLED slamming in, then black; back in at the checkpoint out of black. */
+#death { position: fixed; inset: 0; pointer-events: none; z-index: 40; display: none; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at center, rgba(120, 0, 0, 0) 30%, rgba(60, 0, 0, .75) 100%); }
+#death b { font: 900 120px/1 system-ui, sans-serif; letter-spacing: .18em; color: #ff2a1a; text-shadow: 0 0 30px rgba(255, 40, 20, .8), 0 4px 0 #000;
+  transform: scale(1.8); opacity: 0; }
+#death small { margin-top: 14px; font: 600 20px/1 system-ui, sans-serif; letter-spacing: .3em; text-transform: uppercase; color: #f4d6d2; opacity: 0; }
+body.dead #death { display: flex; animation: deathbg 1.9s linear forwards; }
+body.dead #death b { animation: deathword 1.9s cubic-bezier(.2, .9, .3, 1) forwards; }
+body.dead #death small { animation: deathsub 1.9s ease-out forwards; }
+body.dead #view { filter: grayscale(.85) contrast(1.35) brightness(.75) !important; }
+body.dead #hud, body.dead .ar-tag, body.dead #question { opacity: 0 !important; transition: opacity .15s; }
+body.deadmech #death b { font-size: 140px; }
+@keyframes deathbg { 0% { background-color: rgba(255, 30, 20, .75); } 8% { background-color: rgba(255, 30, 20, .15); }
+  75% { background-color: rgba(0, 0, 0, 0); } 100% { background-color: rgba(0, 0, 0, 1); } }
+@keyframes deathword { 0%, 12% { opacity: 0; transform: scale(1.8); } 22% { opacity: 1; transform: scale(1); } 80% { opacity: 1; transform: scale(.96); } 100% { opacity: 0; transform: scale(.94); } }
+@keyframes deathsub { 0%, 30% { opacity: 0; } 40%, 80% { opacity: .9; } 100% { opacity: 0; } }
+body.revive::before { content: ""; position: fixed; inset: 0; background: #000; pointer-events: none; z-index: 40; animation: revive .45s ease-out forwards; }
+@keyframes revive { from { opacity: 1; } to { opacity: 0; } }
+
+/* The mech blowing up: a hot flash over the screen (main.js onMechBoom). */
+body.boomflash::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 30; animation: boomflash .7s ease-out forwards;
+  background: radial-gradient(ellipse at center, rgba(255, 236, 190, .95), rgba(255, 120, 40, .55) 60%, rgba(255, 60, 20, .3)); mix-blend-mode: screen; }
+@keyframes boomflash { from { opacity: 1; } to { opacity: 0; } }

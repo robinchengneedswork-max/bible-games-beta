@@ -199,7 +199,8 @@ function question(it, prompt, sub, answer, decoys) {
   if (texts.length < 4 || texts.some(t => !t || !String(t).trim()) || !distinct(texts)) return null;
   return { id: it.id, div: divOf(it), book: it.book || null, prompt, sub, answer: String(answer),
     options: texts.map((text, i) => ({ text: String(text), ok: i === 0 })),
-    ref: it.ref || null, note: it.note || null, quote: it.quote || null, source: it.source || null };
+    ref: it.ref || null, note: it.note || null, quote: it.quote || null, source: it.source || null,
+    easy: it.tier === 1 || (it.lists || []).includes("essentials") };   // Hit Factor: the mech's get-up question (2026-12-07)
 }
 
 // Three chapters near ch in the same book (never ch itself).
@@ -404,7 +405,31 @@ function buildStage(bank, { seed = 1, scope = "all", reloads = "mat", chapters =
     drills: Array.from({ length: DRILLS }, () => drill(bank, set, rng)),
     gates: gateQuestions(bank, scope, K.seededRng(seed ^ 0x2c1b3c6d), { line: bank.advent && bank.advent.line }),
     tf: tfClaims(bank, scope, K.seededRng(seed ^ 0x51f15e5d)),
+    mech: mechQuestions(bank, scope, K.seededRng(seed ^ 0x6a09e667), order),
+    doors: doorQuestions(bank, scope, K.seededRng(seed ^ 0x510e527f)),   // a hall's pick-the-door (user 2026-12-06)
   };
+}
+
+// A mech (user 2026-12-05: "shoot the right parts in order ... QTE finishes just for more question chances"): the
+// pick round and the finisher take short picks (their own draw, so the bays and gates are as they were), the
+// order round an order list (only with Order Qs on). The page falls back to the gate pool without these.
+// A hall's four labelled doorways: short picks (the labels are ~2.9 m wide, read on the run).
+function doorQuestions(bank, scope, rng) {
+  let qs = K.shuffle(shortQuestions(bank, scope, false), rng).slice(0, 12);
+  if (qs.length < 6) qs = qs.concat(K.shuffle(shortQuestions(bank, "all", false), rng).slice(0, 12));
+  return qs.map(q => contentQ(q, rng)).filter(q => q.options.length === 4);
+}
+function mechQuestions(bank, scope, rng, order = true) {
+  let picks = K.shuffle(shortQuestions(bank, scope, false), rng).slice(0, 14).map(q => contentQ(q, rng));
+  if (picks.length < 6) picks = picks.concat(K.shuffle(shortQuestions(bank, "all", false), rng).slice(0, 14).map(q => contentQ(q, rng)));
+  // Easy ones (corpus tier 1 or the essentials list): a wrong finisher answer throws you off and it gets up again with
+  // one of these on its armour (user 2026-12-07). Their own draw after the rest, so picks and orders are unchanged.
+  const orders = order ? K.shuffle(orderQuestions(bank, scope, rng), rng).slice(0, 3) : [];
+  const ids = new Set(picks.map(q => q.id));
+  let easyPool = shortQuestions(bank, scope, false).filter(q => q.easy && !ids.has(q.id));
+  if (easyPool.length < 4) easyPool = shortQuestions(bank, "all", false).filter(q => q.easy && !ids.has(q.id));
+  const easy = K.shuffle(easyPool, rng).slice(0, 6).map(q => contentQ(q, rng));
+  return { picks, orders, easy };
 }
 
 // ------------------------------------------------------------------------------------ gates

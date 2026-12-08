@@ -28,7 +28,9 @@ const G = {
   rec: { p: 0, pv: 0, y: 0, yv: 0 },                         // recoil: a spring on the aim
   vk: { z: 0, zv: 0, rx: 0, rxv: 0, rz: 0, rzv: 0 },          // the gun's kick in the hands
   bloom: 0, leanK: 0, hitmark: null,
+  tutorial: new URLSearchParams(location.search).has("tutorial"),   // the full help text (a tutorial level would set this)
 };
+document.body.classList.toggle("tutorial", G.tutorial);
 // The Bible half: from serve.js (local, flags into bible-corpus/flags.json), or - on the static website build
 // (tools/build-static.js) - from window.StaticAPI, which builds the same content in the page and keeps flags
 // in this browser.
@@ -156,13 +158,17 @@ async function start(fresh) {
     G.course = AC ? generateCourse(AC.seed, AC.bays || G.content.bays.length, AC.opts) : generateCourse(RUN.seed);
     assignBayGuns(G.course, RUN.seed);   // createStage does the same; the tables need it first
     if (!R.ready) initRenderer($("#view"));
-    buildScene(G.course);
+    R.rangeMode = RR.mode === "range"; buildScene(G.course);
   } else {
-    buildScene(G.course);   // fresh steel and no holes
+    R.rangeMode = RR.mode === "range"; buildScene(G.course);   // fresh steel and no holes
   }
   G.st = createStage(G.course, G.content, RUN.seed, { mode: RR.mode });
   (G.course.gates || []).forEach((g, i) => gateDoor(G.course, i, !!BOT || !(G.content.gates || []).length));
   (G.course.bridges || []).forEach((t, i) => bridgeSet(G.course, i, !!BOT || !(G.content.tf || []).length));   // earned with a right answer
+  (G.course.mechs || []).forEach((m, i) => { mechDoor(G.course, i, !!BOT || RR.mode === "range"); mechEntry(m, false); });   // opens when its mech is down (the bot doesn't shoot)
+  (G.course.choices || []).forEach(ch => ch.doors.forEach((d, i) => doorShut(ch, i, false)));    // pick-the-door: all open until a wrong one is tried
+  G.st.bot = !!BOT;
+  (G.course.barriers || []).forEach(b => barrierSet(b, !!BOT || RR.mode === "range"));   // the containment fields: up for a run                                                                                // (the bot never slams a door: it doesn't read)
   // Your best run on this stage runs beside you; this run is recorded in case it beats it.
   G.ghostRec = createGhostRec();
   G.ghost = RR.mode === "course" ? ghostFor(localStorage, RUN.key) : null;
@@ -174,8 +180,8 @@ async function start(fresh) {
   G.bot = BOT && RR.mode !== "range" ? createBot(G.course) : null;
   if (G.st.briefing) spawnInBay();
   G.cam = createCamFeel(); G.cam.k = G.camK; G.lastInp = null;
-  G.sprint = false;
-  G.playing = true; G.paused = false; G.acc = 0; G.lastCount = 4; G.runStart = G.now; G.prevPos = null;
+  G.sprint = false; G.dying = null; document.body.classList.remove("dead", "deadmech", "revive");
+  G.playing = true; G.paused = false; G.acc = 0; G.pacc = 0; G.lastCount = 4; G.runStart = G.now; G.prevPos = null;
   show(null);
   drawBays();
   lock();
@@ -216,20 +222,21 @@ document.addEventListener("pointerlockchange", () => {
   if (!document.pointerLockElement && G.playing && !G.st.done && !BOT) { G.paused = true; show("#pause"); }
 });
 addEventListener("mousemove", e => {
-  if (!G.playing || G.paused || document.pointerLockElement !== $("#view")) return;
+  if (!G.playing || G.paused || G.dying || document.pointerLockElement !== $("#view")) return;
   const s = CFG.SENS * (1 - G.adsK * 0.45);
   G.pl.yaw -= e.movementX * s;
   G.pl.pitch = Math.max(-1.5, Math.min(1.5, G.pl.pitch - e.movementY * s));
 });
 addEventListener("mousedown", e => {
   if (!G.playing || G.paused) return;
+  if (G.dying && document.pointerLockElement === $("#view")) return;
   if (document.pointerLockElement !== $("#view")) { lock(); return; }
   if (e.button === 0) {
     if (G.st.briefing) { rangeGo(); return; }
     if (atLadder()) { G.useEdge = true; return; }           // click grabs a ladder (user 2026-12-03: "a ladder ... you can click to grab")
     G.fireEdge = true;
   }
-  if (e.button === 2) G.ads = true;
+  if (e.button === 2) { if (!activeGun(G.st)) stageDraw(G.st); G.ads = true; }   // right click draws the sidearm straight to the sights (user 2026-12-06)
 });
 addEventListener("mouseup", e => { if (e.button === 2) G.ads = false; });
 addEventListener("contextmenu", e => e.preventDefault());
@@ -242,19 +249,21 @@ addEventListener("keydown", e => {
   G.keys.add(e.code);
   if (e.code === "ShiftLeft" || e.code === "ShiftRight") {   // sprint is a toggle (user 2026-12-01)
     G.sprint = !G.sprint;
-    if (G.sprint) stageHolster(G.st);                         // sprinting holsters the sidearm (user 2026-12-04)
+    if (G.sprint) { if (!stageDropGun(G.st)) stageHolster(G.st); }   // sprinting drops the bay gun (2026-12-07) / holsters the sidearm (2026-12-04)
   }
   if (e.code === "Space") { G.jumpEdge = true; if (G.st && G.st.briefing && !G.paused) { rangeGo(); G.jumpEdge = false; } }
   if (e.code === "Backspace") { start(false); return; }
   if (e.code === "Tab") { G.briefOff = !G.briefOff; $("#brief").dataset.key = ""; }
   if (G.paused) return;
-  if (e.code === "KeyE" && atLadder()) G.useEdge = true;            // E grabs a ladder...
+  if (e.code === "KeyE" && stageFinish(G.st, G.pl)) { /* E by a kneeling mech: the finisher (enemies.js) */ }
+  else if (e.code === "KeyE" && stageRackPickup(G.st, G.pl)) { /* the gantry rifle */ }
+  else if (e.code === "KeyE" && atLadder()) G.useEdge = true;       // E grabs a ladder...
   else if (e.code === "KeyE" && !G.st.gun) stagePickup(G.st, G.pl);      // ...picks up; with the gun in hand it leans
   if (e.code === "KeyR") stageReload(G.st);
   if (e.code === "KeyH") stageHolster(G.st);
   if (e.code === "KeyM" && SEASON.mode === "music") { SEASON.muted = !SEASON.muted; hint(SEASON.muted ? "Music off (M)" : "Music on (M)", 1.2); }
   const d = ["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code);
-  if (d >= 0) stageDrillKey(G.st, d);
+  if (d >= 0) { if (G.st.qte) stageQteKey(G.st, d); else stageDrillKey(G.st, d); }   // the finisher takes 1-4 while it's up
 });
 addEventListener("keyup", e => G.keys.delete(e.code));
 addEventListener("blur", () => G.keys.clear());
@@ -285,13 +294,25 @@ function inBox() {
   const m = b && b.box.half + CFG.HALF;
   return !!b && Math.abs(G.pl.pos.x - b.box.x) <= m && Math.abs(G.pl.pos.z - b.box.z) <= m;
 }
+// Left click with no gun out: the laser knife (enemies.js stageMelee).
+function melee() {
+  const cam = R.camera, d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+  const r = stageMelee(G.st, { x: cam.position.x, y: cam.position.y, z: cam.position.z }, { x: d.x, y: d.y, z: d.z });
+  if (!r.swung) return;
+  G.slashT = G.now; SFX.slash(); camEvent(G.cam, "shot");
+  if (!r.hit) return;
+  const wrong = r.hit === "mech" && r.mechHit === "mechWrong";
+  hitmark(wrong ? "no" : "crit");
+  if (r.point) shatter(r.point, { x: d.x, z: d.z }, r.hit === "mech" ? COL.red : 0x1b1b1b, 14);
+}
 function fire() {
+  if (!activeGun(G.st)) { if (G.st.running && !G.st.done) melee(); return; }   // no gun out: the knife
   const pl = G.pl, cam = R.camera;
   const spread = spreadNow(), ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * spread;
   const d = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(pl.pitch + G.rec.p + Math.sin(ang) * rad, pl.yaw + G.rec.y + Math.cos(ang) * rad, 0, "YXZ"));
   const o = cam.position;
   const r = stageShot(G.st, { x: o.x, y: o.y, z: o.z }, { x: d.x, y: d.y, z: d.z }, { inBox: inBox(), magnet: (activeGun(G.st) && activeGun(G.st).spec || CFG.GUNS.pistol).magnet });
-  if (!r.fired) { if (r.result === "click") hint("Click. Empty: R to reload", 1.2); return; }
+  if (!r.fired) { if (r.result === "click") say("Empty · R", "Click. Empty: R to reload", 1.2); return; }
   // The kick: the aim springs up (most of it comes back), the gun snaps back in the hands, the head
   // takes it, brass flies, the muzzle lights the world for a frame.
   const kick = (activeGun(G.st) && activeGun(G.st).spec || CFG.GUNS.pistol).kick;
@@ -302,6 +323,15 @@ function fire() {
   G.bloom = Math.min(0.03, G.bloom + CFG.BLOOM);
   camEvent(G.cam, "shot");
   ejectBrass(); muzzleFlash();
+  if (r.point && (r.sentry != null || r.mech != null)) {   // enemies first: their "dead"/"locked" aren't a bay plate's
+    if (r.hit === "sentryDown" || r.hit === "sentryHit") { shatter(r.point, { x: 0, z: 1 }, 0x1b1b1b, r.hit === "sentryDown" ? 4 : 8); hitmark("crit"); }
+    else if (r.hit === "mechHit") { shatter(r.point, { x: 0, z: 1 }, COL.red, 6); hitmark("crit"); }   // the right one, not off yet
+    else if (r.hit === "mechCrit" || r.hit === "partOff") { shatter(r.point, { x: 0, z: 1 }, COL.red, r.hit === "partOff" ? 26 : 12); hitmark("crit"); }
+    else if (r.hit === "mechWrong") { puff(r.point, 0x333333); hitmark("no"); }
+    else if (r.hit === "locked") { puff(r.point, 0x333333); hitmark("no"); tip("Armour locked. Keep moving, it's shooting.", 1.2); }
+    else { puff(r.point, 0x555555); SFX.impact(r.point); }   // plain armour, a part already off, its body
+    return;
+  }
   if (r.point) {
     const bay = R.bays[r.bay];
     if (r.hit === "right") {
@@ -331,15 +361,15 @@ function fire() {
       const p = G.course.gates[r.gate].panels[r.panel];
       shatter(p, { x: p.nx, z: p.nz }, 0x333333, 10); hitmark("no");
     } else if (r.hit === "locked" || r.hit === "dead") {
-      puff(r.point, 0x333333); hitmark("no"); if (r.hit === "locked") hint("Locked out. Wait for the breakers.", 1);
+      puff(r.point, 0x333333); hitmark("no");
     } else if (r.hit === "drone") {
       hitmark("crit");
     } else if (r.hit === "lamp") {
       shatter(r.point, { x: 0, z: 1 }, 0xfff2b0, 18); hitmark("crit");
     } else if (r.hit === "sidearm") {
-      puff(r.point, 0x333333); hint("Bay steel takes the bay's pistol: E at the table", 1.6);
+      puff(r.point, 0x333333); say("Bay gun only", "Bay steel takes the bay's pistol: E at the table", 1.6);
     } else if (r.hit === "outside") {
-      bay.plates[r.plate].swv += 5; hitmark("no"); hint("Doesn't count: feet in the box", 1.4);
+      bay.plates[r.plate].swv += 5; hitmark("no"); say("Feet in the box", "Doesn't count: feet in the box", 1.4);
     } else { hole(r.point, o); puff(r.point); SFX.impact(r.point); }
   }
 }
@@ -355,6 +385,30 @@ function nearBridge() {
     if (!ts || ts.done || !ts.q) return;
     const p = t.sign, dx = p.x - pl.pos.x, dz = p.z - pl.pos.z, d = Math.hypot(dx, dz);
     if (d < 45 && dx * -p.nx + dz * -p.nz > 0 && Math.abs(t.y - pl.pos.y) < 12 && (!best || d < best.d)) best = { b, d };
+  });
+  return best;
+}
+// The mech you're fighting (awake, armour still on, within 50 m on its level): its question goes on the HUD.
+function nearMech() {
+  const st = G.st, pl = G.pl;
+  let best = null;
+  (st.mechs || []).forEach((ms, i) => {
+    if (ms.phase !== "fight") return;
+    const d = Math.hypot(ms.pos.x - pl.pos.x, ms.pos.z - pl.pos.z);
+    if (d < 50 && Math.abs(ms.y - pl.pos.y) < 8 && (!best || d < best.d)) best = { i, d };
+  });
+  return best;
+}
+// The hall's pick-the-door you're in front of (its question goes on the HUD): from the corridor to its doors.
+function nearChoice() {
+  const st = G.st, pl = G.pl;
+  let best = null;
+  (G.course.choices || []).forEach((ch, i) => {
+    const cs = st.choices && st.choices[i];
+    if (!cs || cs.done) return;
+    const d0 = ch.doors[0], dx = pl.pos.x - d0.c.x, dz = pl.pos.z - d0.c.z, ahead = dx * d0.n.x + dz * d0.n.z;
+    const d = Math.hypot(ch.sign.x - pl.pos.x, ch.sign.z - pl.pos.z);
+    if (ahead > -0.3 && ahead < 26 && Math.abs(pl.pos.y - ch.y) < 4.5 && d < 30 && (!best || d < best.d)) best = { i, d };
   });
   return best;
 }
@@ -374,7 +428,24 @@ const platePos = (b, i) => { const p = G.course.positions[b] && G.course.positio
 let hintUntil = 0;
 // At the foot of a ladder (in reach, not on it yet).
 const atLadder = () => !!(G.pl && !G.pl.ladder && G.course && ladderInReach(G.pl, G.course.ladders));
+// Help text has two voices (user 2026-12-07: "we can generally reduce help text" - then "dont delete - maybe we will want
+// tutorial level eventually"): the short one everyone gets, the full one for a tutorial (G.tutorial: ?tutorial for now; a
+// tutorial level would turn it on). tip() = tutorial only; say() = short, or the full one in a tutorial; T() for contextual hints.
+const T = (short, full) => (G.tutorial ? full : short);
+function say(short, full, secs) { hint(T(short, full), secs); }
+function tip(full, secs) { if (G.tutorial) hint(full, secs); }
 function hint(text, secs) { $("#hint").textContent = text; hintUntil = G.now + secs; }
+// A katana stroke across the screen (the finisher): a white streak with a red edge, sweeping one way or the other.
+function slashFx(dir) {
+  const el = document.createElement("div");
+  el.className = "slashfx";
+  el.style.setProperty("--a", (dir * (18 + Math.random() * 22)).toFixed(1) + "deg");
+  el.style.setProperty("--y", (35 + Math.random() * 30).toFixed(0) + "%");
+  el.style.setProperty("--from", dir > 0 ? "-60%" : "60%");
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 520);
+  document.body.classList.remove("slashflash"); void document.body.offsetWidth; document.body.classList.add("slashflash");
+}
 function popup(text, cls) {
   const p = $("#popup");
   p.textContent = text; p.className = cls; void p.offsetWidth; p.classList.add("show");
@@ -409,10 +480,17 @@ function hud() {
 
   const bay = currentBay(st), q = bayQuestion(st, st.bay);
   const dist = bay ? Math.hypot(pl.pos.x - bay.box.x, pl.pos.z - bay.box.z) : 99;
-  const ng = nearGate(), nb = !ng && nearBridge();
-  if (nb) {
+  const nm = nearMech(), nc = !nm && nearChoice(), ng = !nm && !nc && nearGate(), nb = !nm && !nc && !ng && nearBridge();
+  if (nc) {
+    const q = choiceQuestion(st, nc.i), cs = st.choices[nc.i], tried = cs.slammed.filter(Boolean).length;
+    $("#question").innerHTML = `<small>${T(q && q.sub ? esc(q.sub) : "Pick the door", "Pick the door · two down, two up on the mezzanine" + (q && q.sub ? " · " + esc(q.sub) : ""))}${tried ? " · " + tried + " wrong" : ""}</small>${esc(q ? q.prompt : "")}`;
+  } else if (nm) {
+    const ms = st.mechs[nm.i], q = ms.q, lock = st.t < ms.lockUntil;
+    const how = !q ? "" : q.kind === "order" ? T("in order", "shoot its parts off, first to last") : T("", "shoot the plate with the answer");
+    $("#question").innerHTML = `<small>${Math.min(ms.round + 1, ms.rounds.length)}/${ms.rounds.length}${lock ? " · LOCKED " + (ms.lockUntil - st.t).toFixed(1) : how ? " · " + how : ""}${q && q.sub ? " · " + esc(q.sub) : ""}</small>${esc(q ? q.prompt : "")}`;
+  } else if (nb) {
     const q = st.tfs[nb.b].q;
-    $("#question").innerHTML = `<small>True or false · shoot TRUE or FALSE for the bridge</small>${esc(q.prompt)} <b>${esc(q.claim)}</b>`;
+    $("#question").innerHTML = `<small>${T("True or false", "True or false · shoot TRUE or FALSE for the bridge")}</small>${esc(q.prompt)} <b>${esc(q.claim)}</b>`;
   } else if (ng) {
     const gq = gateQuestion(st, ng.g), gs = st.gates[ng.g], lock = gateLocked(st, ng.g);
     $("#question").innerHTML = `<small>Security gate · ${gs.locks > 1 ? gs.locks + " locks · " : ""}${lock ? "LOCKED " + (gs.lockUntil - st.t).toFixed(1) + " s" : esc(gq ? gq.sub : "")}</small>${esc(gq ? gq.prompt : "")}`;
@@ -438,18 +516,52 @@ function hud() {
 
   if (G.now > hintUntil) {
     let h = "";
-    if (st.running && bay && !st.gun && Math.hypot(pl.pos.x - bay.table.x, pl.pos.z - bay.table.z) < CFG.PICKUP_RANGE) h = "E: pick up the " + bayGun(st, st.bay);
-    else if ((ng || nb) && !g) h = "Click: draw your sidearm";
-    else if (g && g.slideBack && !g.drill) h = "Slide locked back. R: reload";
-    else if (g && g.drill && st.t < g.lockUntil && g.anim && g.anim.kind === "fumble") h = "Fumbled it. From the top.";
-    else if (g && g.drill) h = "Pick the next one in order: " + dr.steps[dr.pos].toLowerCase();
+    if (st.running && !st.qte && mechFinishNear(st, pl) >= 0) h = "E: finish it";
+    else if (st.running && !st.qte && (st.mechs || []).some(ms => ms.phase === "down" && Math.hypot(pl.pos.x - ms.pos.x, pl.pos.z - ms.pos.z) < 22)) h = T("Finish it: get close", "It's down: walk up to it, E: finish it");   // ahead of R: reload
+    else if (st.running && (st.mechs || []).some(ms => ms.m.rack && !ms.rackTaken && ms.phase !== "dead" && Math.hypot(pl.pos.x - ms.m.rack.x, pl.pos.z - ms.m.rack.z) < CFG.PICKUP_RANGE && Math.abs(pl.pos.y - ms.m.rack.y) < 1.5)) h = T("E: rifle", "E: take the rifle (one mag, no reloads)");
+    else if (st.running && bay && !st.gun && Math.hypot(pl.pos.x - bay.table.x, pl.pos.z - bay.table.z) < CFG.PICKUP_RANGE) h = T("E: ", "E: pick up the ") + bayGun(st, st.bay);
+    else if ((ng || nb) && !g) h = T("Right click: pistol", "Right click: pistol (left click: knife)");
+    else if (g && g.slideBack && !g.drill) h = T("R: reload", "Slide locked back. R: reload");
+    else if (g && g.drill && st.t < g.lockUntil && g.anim && g.anim.kind === "fumble") h = T("Fumbled", "Fumbled it. From the top.");
+    else if (g && g.drill && G.tutorial) h = "Pick the next one in order: " + dr.steps[dr.pos].toLowerCase();
     if (!BOT && !G.paused && document.pointerLockElement !== $("#view")) h = "Click to take the mouse";
     $("#hint").textContent = h;
   }
   const hs = Math.hypot(pl.vel.x, pl.vel.z);
   $("#speed").textContent = (G.sprint ? "SPRINT · " : "") + hs.toFixed(1) + " m/s · " + Math.round(G.fps || 0) + " fps" + (R.scale < 1 ? " · " + Math.round(R.scale * 100) + "% res" : "");
   document.body.classList.toggle("zapped", st.t < st.zapUntil);
-  { const h = G.pl.pos; let near = 99; for (const d of st.drones || []) if (d.alive) near = Math.min(near, Math.hypot(d.x - h.x, d.y - h.y, d.z - h.z)); SFX.hum(G.paused || !st.running ? 0 : Math.max(0, 1 - near / 25)); }
+  // In the box or not (user 2026-12-06: "an indicator for if we are in the box or not"): at the bay you're heading for.
+  {
+    const bx = currentBay(st), el = $("#boxind"), near = (CFG.BOX_RULE || st.mode === "range") && bx && st.running && !st.done && (st.gun || Math.hypot(pl.pos.x - bx.box.x, pl.pos.z - bx.box.z) < 14);
+    el.classList.toggle("hidden", !near);
+    if (near) { const ib = inBox(); el.textContent = ib ? "IN THE BOX" : "OUT OF THE BOX"; el.classList.toggle("in", ib); }
+  }
+  // Focus meter.
+  const fm = $("#focus");
+  fm.classList.toggle("hidden", !st.running || st.done || !!st.qte);
+  {
+    fm.querySelector("u").style.width = (st.focus / CFG.FOCUS_MAX * 100).toFixed(1) + "%";
+    fm.classList.toggle("on", !!st.focusOn);
+    fm.classList.toggle("low", !st.focusOn && st.focus < CFG.FOCUS_MIN);
+  }
+  document.body.classList.toggle("focus", !!st.focusOn || !!st.qte);
+  // The finisher: the question, its four answers on 1-4, the real-time clock, rights so far.
+  const qe = $("#qte"), Q = st.qte;
+  qe.classList.toggle("hidden", !Q);
+  if (Q) {
+    const ms = st.mechs[Q.mech], key = Q.q.id + "|" + ms.done;
+    if (qe.dataset.key !== key) {
+      qe.dataset.key = key;
+      qe.innerHTML = `<small>FINISH IT${Q.q.sub ? " · " + esc(Q.q.sub) : ""}</small><h2>${esc(Q.q.prompt)}</h2><div class="opts">` +
+        Q.q.options.map((o, i) => `<div><kbd>${i + 1}</kbd>${esc(o.text)}</div>`).join("") +
+        `</div><div class="time"></div><div class="pips">${"●".repeat(ms.done)}${"○".repeat(Math.max(0, CFG.QTE_N - ms.done))}</div>`;
+    }
+    qe.querySelector(".time").style.transform = "scaleX(" + Math.max(0, Q.left / CFG.QTE_TIME).toFixed(3) + ")";
+  } else qe.dataset.key = "";
+  // The nearest containment field that's up hums (louder as you near it).
+  { let nf = 99; for (const b of G.course.barriers || []) if (!b.open) nf = Math.min(nf, Math.hypot((b.a.x + b.b.x) / 2 - pl.pos.x, (b.a.z + b.b.z) / 2 - pl.pos.z)); SFX.fieldHum(G.paused || !st.running ? 0 : Math.max(0, 1 - nf / 30)); }
+  // Drones: no constant hum (user 2026-12-06: "constantly going on ... annoying"), a whoosh once as one comes close.
+  { const h = G.pl.pos; for (const d of st.drones || []) if (d.alive && !d.buzzed && Math.hypot(d.x - h.x, d.y - h.y, d.z - h.z) < 9) { d.buzzed = true; SFX.droneBy(); } }
   const bt = G.st.bt > 0;
   document.body.classList.toggle("bullet", bt);
   if (bt) $("#bt i").style.width = (G.st.bt / CFG.BT_TIME * 100).toFixed(1) + "%";
@@ -473,8 +585,8 @@ function drainEvents() {
     if (e === "wallrun") SFX.wallrun();
     if (e === "walljump" || e === "climbkick") SFX.jump();
     if (e === "wallclimb") SFX.step(12, "roof");
-    if (e === "respawn") hint("Fell. Back on the last platform.", 1.5);
-    if (e === "ladder") { SFX.pickup(); hint("W to climb · Space lets go", 1.6); }
+    if (e === "respawn") tip("Fell. Back on the last platform.", 1.5);
+    if (e === "ladder") { SFX.pickup(); say("W climb · Space off", "W to climb · Space lets go", 1.6); }
     if (e === "rung") SFX.step(3, "metal");
   }
   for (const e of G.st.events.splice(0)) {
@@ -495,18 +607,62 @@ function drainEvents() {
       else SFX.drop();
     }
     if (e.kind === "bridgeOpen") { SFX.breaker(); SFX.shutter(); bridgeSet(G.course, e.bridge, true); R.bridges && R.bridges[e.bridge] && (R.bridges[e.bridge].out = 0.001); popup("BRIDGE", "ok"); }
-    if (e.kind === "bridgeLost") { SFX.lockout(); popup("WRONG: the long way", "no"); }
+    if (e.kind === "bridgeLost") { SFX.lockout(); popup(T("WRONG", "WRONG: the long way"), "no"); }
     if (e.kind === "draw") G.sprint = false;   // drawing drops you to a walk (physics only reads sprint on the ground: air speed is kept)
     if (e.kind === "draw" || e.kind === "holster") SFX.draw();
     if (e.kind === "gateOpen") { SFX.breaker(); SFX.shutter(); gateDoor(G.course, e.gate, true); R.gates && R.gates[e.gate] && (R.gates[e.gate].rise = 0.001); popup("OPEN", "ok"); }
     if (e.kind === "gateNext") { SFX.breaker(); popup(e.locks + " more", "ok"); }
     if (e.kind === "lockout") { SFX.lockout(); popup("LOCKED " + CFG.GATE_LOCK + " s", "no"); }
-    if (e.kind === "spotted") { SFX.spotted(); hint("Spotted! The gate takes another lock (shoot the lamp)", 2); }
+    if (e.kind === "spotted") { SFX.spotted(); say("Spotted: +1 lock", "Spotted! The gate takes another lock (shoot the lamp)", 2); }
     if (e.kind === "lightOut") SFX.glass();
     if (e.kind === "drone") SFX.droneIn();
+    if (e.kind === "dronePop") SFX.dronePopUp();
     if (e.kind === "droneDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, e.what === "security" ? 0x1b1b1b : 0x9a9a9a, 16); }
-    if (e.kind === "zap") { SFX.zap(); camEvent(G.cam, "land", 9); hint("Zapped! Shoot the drones before they reach you", 1.4); }
-    if (e.kind === "bay") { SFX.bay(); xmasEvent("bay"); drawBays(); if (!G.st.done) hint("Bay cleared. Move!", 1.6); }
+    if (e.kind === "zap") { SFX.zap(); camEvent(G.cam, "land", 9); tip(G.lastBolt && G.now - G.lastBolt < 4 ? "Hit! Watch for the laser, then get behind something" : "Zapped! Shoot the drones before they reach you", 1.4); }
+    // Enemies (enemies.js).
+    const plateAt = (i, part) => { const p = mechPlates(G.st, i)[part]; return p && { x: p.x, y: p.y, z: p.z }; };
+    if (e.kind === "sentryTell") SFX.charge(CFG.SENTRY_CHARGE);
+    if (e.kind === "lock") SFX.lock();
+    if (e.kind === "checkpoint") { SFX.checkpoint(); tip("Checkpoint", 0.9); }
+    if (e.kind === "shotDown") { deathStart(e); tip("Shot: back to your last checkpoint. When the laser locks (the beeps), change direction.", 2.2); }
+    if (e.kind === "mechTell") SFX.charge(CFG.MECH_TELL);
+    if (e.kind === "bolt") { SFX.bolt(); G.lastBolt = G.now; }
+    if (e.kind === "boltHit") puff(e, 0xff3b2a);
+    if (e.kind === "sentryHit") SFX.impact(e);
+    if (e.kind === "sentryDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, 0x1b1b1b, 20); }
+    if (e.kind === "mechWake") { SFX.mechWake(); tip("A mech. Shoot the plate with the answer. Hold right mouse to focus.", 3.5); }
+    if (e.kind === "mechCrit") { SFX.right(plateAt(e.mech, e.part)); popup("STAGGERED", "ok"); }
+    if (e.kind === "partOff") SFX.seqHit(plateAt(e.mech, e.part), e.n);
+    if (e.kind === "mechWrong") { SFX.wrong(plateAt(e.mech, e.part)); popup("ARMOUR LOCKED", "no"); }
+    if (e.kind === "mechKneel") { SFX.mechStomp(); tip("It's down. Walk up to it, E: finish it", 3); }
+
+    // Each right answer is a cut you see (user 2026-12-07: "right answers generate some cuts so each keystroke seems cool"): the
+    // katana swings (alternate ways), a slash streaks across the screen, cuts open on the mech with sparks, a flash and a jolt.
+    if (e.kind === "qteStart") SFX.swordDraw();
+    if (e.kind === "qteRight") {
+      SFX.katana(); SFX.swordCut(e.n); G.slashT = G.now; G.slashDir = -(G.slashDir || 1);
+      mechCut(e.mech, 2 + e.n, G.slashDir); mechSparks(e.mech);
+      slashFx(G.slashDir); camEvent(G.cam, "land", 7);
+    }
+    // Wrong / too slow: it throws you across the floor and gets back up with an easy one on its armour.
+    if (e.kind === "qteWrong") {
+      mechThrow(G.st, G.pl, e.mech); if (!e.timeout) SFX.swordClash(); SFX.mechStomp(); SFX.shotDown(); SFX.wrong(); camEvent(G.cam, "land", 16);
+      document.body.classList.remove("thrown"); void document.body.offsetWidth; document.body.classList.add("thrown");
+      popup(e.timeout ? "TOO SLOW" : "THROWN", "no");
+      if (e.up) say("It's back up", "It's back up. One easy one on its armour, then it goes down again.", 2.4); else hint("E: again", 2);
+    }
+    if (e.kind === "mechUp") SFX.mechWake();
+    if (e.kind === "dropGun") { SFX.drop(); tip("Dropped the bay gun (it's where it lay)", 1.4); }
+    if (e.kind === "rackPickup") { SFX.pickup(); if (G.tutorial) popup("RIFLE · 1 MAG", "ok"); }
+    if (e.kind === "rackDrop") { SFX.drop(); tip(e.why === "empty" ? "Rifle's dry. Dropped it." : "Done with the rifle.", 1.6); }
+    if (e.kind === "oneMag") say("No reloads", "One mag. No reloads: make it count.", 1.4);
+    if (e.kind === "mechHit") SFX.seqHit(mechPlates(G.st, e.mech)[e.part], e.n);
+    if (e.kind === "mechShut") { SFX.shutter(); camEvent(G.cam, "land", 6); tip("The door's down behind you. Take it apart.", 2.4); }
+    if (e.kind === "mechDown") { G.kataT = G.now; G.slashT = G.now; SFX.katana(); SFX.swordFlurry(); mechApart(e.mech); SFX.mechDown(); SFX.shutter(); mechDoor(G.course, e.mech, true); mechEntry(G.course.mechs[e.mech], false); R.mechs && R.mechs[e.mech] && (R.mechs[e.mech].rise = 0.001); popup("DOWN", "ok"); }
+    if (e.kind === "doorSlam") { SFX.shutter(); SFX.wrong(e); camEvent(G.cam, "land", 5); popup("WRONG DOOR", "no"); R.choices && R.choices[e.choice] && (R.choices[e.choice].doors[e.door].slam = 0.001); }
+    if (e.kind === "doorRight") { SFX.breaker(); popup("RIGHT", "ok"); }
+
+    if (e.kind === "bay") { const fb = (G.course.barriers || []).find(b => b.bay === e.bay); if (fb && !fb.open) { barrierSet(fb, true); SFX.fieldDown(); popup(T("FIELD DOWN", "FIELD DOWN · GO"), "ok"); } SFX.bay(); xmasEvent("bay"); drawBays(); if (!G.st.done) tip("Bay cleared. Move!", 1.6); }
     if (e.kind === "done") { SFX.done(); xmasEvent("done"); setTimeout(results, 900); }
   }
 }
@@ -533,14 +689,29 @@ function frame(ts) {
   G.now += dt;
   if (!G.paused) {
     if (G.fireEdge) { G.fireEdge = false; fire(); }
-    if (G.st.bt > 0 && !G.btOn) SFX.btStart();
     G.btOn = G.st.bt > 0;
-    const scale = stageTimeScale(G.st);
+    stageFocus(G.st, !BOT && G.ads && !!activeGun(G.st), dt);   // right mouse, anywhere - bays and range too (user 2026-12-06: "people can actually slow down and read")
+    qteTick(G.st, dt);                                                                 // the finisher's clock is real time
+    if (G.dying && G.now - G.dying.t >= CFG.DEATH_T) deathEnd();
+    const scale = G.dying ? CFG.DEATH_SCALE : stageTimeScale(G.st);
+    // Slow motion, any kind, made obvious (user 2026-12-06: "it still visually doesnt look distinct enough"): the world drains
+    // of colour and closes in (CSS on body.slowmo), the sound muffles with a zip in and out (SFX.slow), the view narrows.
+    const slow = scale < 1 && G.st.running && !G.st.done;
+    if (slow !== G.slow) { G.slow = slow; document.body.classList.toggle("slowmo", slow); SFX.slow(slow); }
+    G.slowK = (G.slowK || 0) + ((slow ? 1 : 0) - (G.slowK || 0)) * Math.min(1, dt * 8);
     stageBulletTime(G.st, dt);
+    // You move faster than the world in bullet time (user 2026-12-06: shooting turrets for more bullet time and chaining it
+    // through the warehouse is "naturally ... rewarded if people actually move slightly faster in bullet time"): the world and the
+    // clock run at `scale`, you at BT_PLAYER x that (capped at real time). Two clocks, each its own fixed 120 Hz ticks.
+    const pscale = scale >= 1 ? 1 : Math.min(1, scale * CFG.BT_PLAYER);
     G.acc += dt * scale;
-    while (G.acc >= CFG.TICK) {
-      G.acc -= CFG.TICK;
+    G.pacc = (G.pacc || 0) + dt * pscale;
+    while (G.pacc >= CFG.TICK) {
+      G.pacc -= CFG.TICK;
       G.prevPos = { ...G.pl.pos };
+      // The finisher holds you where you are, in the air too (user 2026-12-07: "disable player movement (ok to hang in mid air)");
+      // going down after a hit, you're out of it.
+      if (G.st.qte || G.dying) continue;
       const frozen = (!G.st.running && !G.st.done) || G.st.briefing;      // standing at the start until the beep
       let inp = G.bot ? botInput(G.bot, G.pl) : playerInput();
       if (G.bot) G.pl.yaw = inp.yaw;
@@ -552,10 +723,14 @@ function frame(ts) {
       if (frozen) inp = { fwd: 0, right: 0, jump: false, jumpPressed: false, slide: false, yaw: G.pl.yaw };
       const vy0 = G.pl.vel.y, g0 = G.pl.onGround;
       stepPlayer(G.pl, inp, G.course.boxes, CFG.TICK);
-      if (!frozen) { stageWatch(G.st, G.pl, CFG.TICK); dronesTick(G.st, G.pl, CFG.TICK); }   // searchlights, drones
       if (!g0 && G.pl.onGround) G.landV = -vy0;          // how hard we hit, for the camera dip
       G.lastInp = inp;
       if (G.pl.pos.y < CFG.FALL_Y + (G.pl.lastPlat ? G.pl.lastPlat.max[1] : 0)) { if (G.st.mode === "range") spawnInBay(); else respawn(G.pl, G.course.spawn); G.st.falls++; }
+    }
+    while (G.acc >= CFG.TICK) {                          // the world: searchlights, drones, sentries + mechs + bolts, the clock
+      G.acc -= CFG.TICK;
+      const frozen = (!G.st.running && !G.st.done) || G.st.briefing;
+      if (!frozen) { stageWatch(G.st, G.pl, CFG.TICK); dronesTick(G.st, G.pl, CFG.TICK); enemiesTick(G.st, G.pl, CFG.TICK); }
       stageTick(G.st, CFG.TICK);
       if (G.st.running && G.st.mode === "course") ghostRecord(G.ghostRec, G.st.t, G.pl.pos, G.pl.yaw, poseOf(G.pl));
     }
@@ -575,9 +750,9 @@ function frame(ts) {
     drainEvents();
     // The bail-out: in the pit, point at the ladder; at its foot, say how.
     const lp = G.pl.lastPlat;
-    if (lp && lp.pit && G.pitHint !== lp && G.pl.onGround) { G.pitHint = lp; hint("Missed it. Ladder at the far end: slower, but you're through.", 2.4); }
+    if (lp && lp.pit && G.pitHint !== lp && G.pl.onGround) { G.pitHint = lp; tip("Missed it. Ladder at the far end: slower, but you're through.", 2.4); }
     if (lp && !lp.pit) G.pitHint = null;
-    if (atLadder()) hint("E / click: grab the ladder", 0.15);
+    if (atLadder()) say("E: ladder", "E / click: grab the ladder", 0.15);
   }
   const hs = Math.hypot(G.pl.vel.x, G.pl.vel.z);
   const footfall = !G.paused && camUpdate(G.cam, G.pl, G.lastInp, dt, !!G.bot);
@@ -586,7 +761,7 @@ function frame(ts) {
   const lean = { x: lr.x * CFG.LEAN * G.leanK, z: lr.z * CFG.LEAN * G.leanK, roll: -CFG.LEAN_ROLL * G.leanK };
   // Draw the body between the last two physics ticks (120 Hz physics on a 60 / 144 Hz screen judders
   // otherwise - it reads as lag).
-  const a = G.paused ? 1 : Math.min(1, G.acc / CFG.TICK), pp = G.prevPos || G.pl.pos;
+  const a = G.paused ? 1 : Math.min(1, G.pacc / CFG.TICK), pp = G.prevPos || G.pl.pos;
   const drawn = Object.create(G.pl);
   drawn.pos = { x: pp.x + (G.pl.pos.x - pp.x) * a, y: pp.y + (G.pl.pos.y - pp.y) * a, z: pp.z + (G.pl.pos.z - pp.z) * a };
   if (Math.hypot(drawn.pos.x - G.pl.pos.x, drawn.pos.y - G.pl.pos.y, drawn.pos.z - G.pl.pos.z) > 2) drawn.pos = G.pl.pos;   // a respawn
@@ -604,16 +779,74 @@ function frame(ts) {
       }
     }
   }
-  renderFrame(drawn, G.st, { ads: G.adsK, kick: G.kick, cam: G.cam.out, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - GS]))) : null }, dt);
+  const camOut = G.dying ? deathCam(drawn, dt) : G.cam.out;
+  renderFrame(drawn, G.st, { dead: !!G.dying, ads: G.adsK, slow: G.slowK || 0, slashT: G.slashT, slashDir: G.slashDir, kataT: G.kataT, kick: G.kick, cam: camOut, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - GS]))) : null }, dt);
   // Footsteps every stride on the ground; wind with speed; the ears ride the camera.
   if (!G.paused) {
     if (footfall) { SFX.step(hs, surfaceOf(G.pl)); xmasStep(hs); }
     audioWind(G.paused ? 0 : hs, !G.pl.onGround);
   } else audioWind(0, false);
   audioListener(R.camera);
+  arUpdate(G.st, G.pl);   // the answers, pinned over their targets (ar.js)
   hud();
 }
 requestAnimationFrame(frame);
+
+// The mech blows up (render.js mechBoom calls this): the bang, a hard shake, a flash on the screen.
+function onMechBoom(at) {
+  SFX.explode();
+  camEvent(G.cam, "land", 22);
+  document.body.classList.remove("boomflash"); void document.body.offsetWidth; document.body.classList.add("boomflash");
+}
+
+// ------------------------------------------------------------------------------------ shot down
+// (user 2026-12-07: "make it more dramatic if we die to robot"). The logic has already put you back at the checkpoint; the page
+// plays the death where you were for DEATH_T: the hit knocks you along the bolt, you drop to the floor and roll over, the view
+// turns to whoever shot you (the mech: up at its visor), the world near-stops and drains (body.dead), KILLED, then black and
+// back in at the checkpoint.
+function deathStart(e) {
+  const mech = e.who === "mech", pos = { x: e.px, y: e.py, z: e.pz };
+  let look = null;
+  if (mech) {
+    let best = null;
+    (G.st.mechs || []).forEach(ms => { const d = Math.hypot(ms.pos.x - pos.x, ms.pos.z - pos.z); if (ms.phase !== "dead" && (!best || d < best.d)) best = { d, ms }; });
+    if (best) { const h = mechHead(best.ms); look = { x: h.x, y: h.y, z: h.z }; }
+  }
+  if (!look) { const n = Math.hypot(e.vx, e.vy, e.vz) || 1; look = { x: pos.x - e.vx / n * 20, y: pos.y + 1.6 - e.vy / n * 20, z: pos.z - e.vz / n * 20 }; }
+  const n = Math.hypot(e.vx, e.vz) || 1;
+  G.dying = { t: G.now, mech, pos, yaw0: e.yaw, pitch0: e.pitch, eye: e.h - CFG.EYE_DROP, look, kb: { x: e.vx / n, z: e.vz / n }, side: Math.random() < 0.5 ? -1 : 1 };
+  G.ads = false;
+  SFX.death(mech);
+  camEvent(G.cam, "land", 16);
+  const el = $("#death");
+  el.querySelector("b").textContent = mech ? "KILLED" : "SHOT";
+  el.querySelector("small").textContent = mech ? "the mech got you" : e.who === "sentry" ? "a sentry got you" : "";
+  document.body.classList.remove("revive", "dead"); void document.body.offsetWidth;
+  document.body.classList.add("dead");
+  if (mech) document.body.classList.add("deadmech");
+}
+function deathEnd() {
+  G.dying = null;
+  document.body.classList.remove("dead", "deadmech"); void document.body.offsetWidth;
+  document.body.classList.add("revive");
+  G.prevPos = { ...G.pl.pos };
+}
+// The camera while you go down: from the spot you were hit, knocked back, falling to the floor, rolled over, turning to the shooter.
+function deathCam(drawn, dt) {
+  const D = G.dying, k = (G.now - D.t) / CFG.DEATH_T;
+  const ease = x => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
+  const kb = ease(k / 0.18) * 1.3, fall = ease((k - 0.05) / 0.32), bounce = Math.sin(Math.min(1, Math.max(0, (k - 0.37) / 0.12)) * Math.PI) * 0.12;
+  drawn.pos = { x: D.pos.x + D.kb.x * kb, y: D.pos.y, z: D.pos.z + D.kb.z * kb };
+  const eyeY = D.pos.y + 0.32 + (D.eye - 0.32) * (1 - fall) + bounce;
+  const dx = D.look.x - drawn.pos.x, dz = D.look.z - drawn.pos.z, dy = D.look.y - eyeY;
+  const yawT = Math.atan2(-dx, -dz), pitchT = Math.atan2(dy, Math.hypot(dx, dz));
+  let dyaw = yawT - D.yaw0; while (dyaw > Math.PI) dyaw -= 2 * Math.PI; while (dyaw < -Math.PI) dyaw += 2 * Math.PI;
+  const turn = ease((k - 0.1) / 0.45);
+  drawn.pitch = D.pitch0 + (pitchT - D.pitch0) * turn;
+  const shake = Math.max(0, 1 - k / 0.25) * 0.05;
+  return { yaw: D.yaw0 + dyaw * turn + (Math.random() - 0.5) * shake, roll: D.side * 1.05 * fall + (Math.random() - 0.5) * shake,
+    x: 0, y: eyeY - (D.pos.y + eyeHeight(G.pl)), z: 0, sway: { x: 0, y: 0 }, dip: 0, phase: 0, move: 0, fov: -8 * fall, airVy: 0 };
+}
 
 // The speed-line image, drawn once: thin dark streaks out from the centre, clear in the middle.
 function speedLinesInit() {

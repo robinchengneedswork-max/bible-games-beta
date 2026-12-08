@@ -26,7 +26,8 @@ function assignBayGuns(course, seed) {
   return course.positions.map(p => p.gun);
 }
 const bayGun = (st, b) => (st.course.positions[b] && st.course.positions[b].gun) || "pistol";
-const hitsNeeded = (st, b = st.bay) => CFG.GUNS[bayGun(st, b)].hits;
+// What the right one takes: the gun in your hand (the sidearm counts on a course), else the bay's.
+const hitsNeeded = (st, b = st.bay) => { const g = activeGun(st); return (g && g.spec ? g.spec : CFG.GUNS[bayGun(st, b)]).hits; };
 
 function createStage(course, content, seed = 1, opts = {}) {
   const range = opts.mode === "range";
@@ -46,11 +47,20 @@ function createStage(course, content, seed = 1, opts = {}) {
     tfs: (course.bridges || []).map((t, i) => ({ q: (content.tf || []).length ? content.tf[i % content.tf.length] : null, done: false, ok: null })),
   };
   if (!range) createDrones(st, seed);
+  createEnemies(st);   // sentries, mechs, bolts, the focus meter (enemies.js)
   return st;
 }
 // The gun in your hands: the bay's, or your sidearm if it's out.
 const activeGun = st => st.gun || (st.side && st.side.out ? st.side : null);
 // H: the sidearm back in its holster (not mid-drill or mid-fumble).
+// Sprint with the bay gun: you drop it (user 2026-12-07: "bay gun is a bonus to be grabbed too if desired, sprint to drop"); it's
+// back where it lay, to grab again. Not mid-drill, not in range mode (there it's the only gun).
+function stageDropGun(st) {
+  if (!st.gun || st.mode === "range" || st.gun.drill || st.t < st.gun.lockUntil) return false;
+  st.gun = null;
+  st.events.push({ kind: "dropGun" });
+  return true;
+}
 function stageHolster(st) {
   const g = st.side;
   if (st.gun || !g || !g.out || g.drill || st.t < g.lockUntil) return false;
@@ -180,14 +190,15 @@ function stageDrillKey(st, slot) {
 function stageReload(st) {
   const gun = activeGun(st);
   if (!gun) return false;
-  const empty = !gun.chamber;
+  if (gun.oneMag) { st.events.push({ kind: "oneMag" }); return false; }   // the gantry rifle: one mag, make it count
   const ok = gunStartReload(gun, nextDrill(st), st.rng, st.t);
-  if (ok && empty) st.bt = CFG.BT_TIME;      // a reload by choice gets no bullet time
+  if (ok) st.bt = CFG.BT_TIME;      // every reload gets bullet time (user 2026-12-06: "giving more bullet time means that people can actually slow down and read")
   return ok;
 }
 
 // Bullet time: how fast the world (and the clock) runs now, and the real-time countdown.
-const stageTimeScale = st => (st.bt > 0 ? CFG.BT_SCALE : 1);
+// The slowest of: the drill's bullet time, focus (right mouse), the mech finisher.
+const stageTimeScale = st => Math.min(st.bt > 0 ? CFG.BT_SCALE : 1, st.focusOn ? CFG.FOCUS_SCALE : 1, st.qte ? CFG.QTE_SCALE : 1);
 function stageBulletTime(st, realDt) {
   if (!(st.bt > 0)) return;
   st.bt = Math.max(0, st.bt - realDt);
@@ -239,6 +250,8 @@ function stageRay(st, o, d) {
   });
   const dr = droneRay(st, o, d, best.t);
   if (dr) best = dr;
+  const er = enemyRay(st, o, d, best.t);
+  if (er) best = er;
   if (best.what !== "none") best.point = { x: o.x + d.x * best.t, y: o.y + d.y * best.t, z: o.z + d.z * best.t };
   return best;
 }
@@ -277,15 +290,18 @@ function stageShot(st, o, d, opts = {}) {
   st.events.push({ kind: f });
   if (f !== "fired") return { fired: false, result: f };
   let r = stageRay(st, o, d);
-  if (r.what !== "plate" && r.what !== "panel" && r.what !== "tf" && r.what !== "lamp" && r.what !== "drone" && opts.magnet && st.gun) r = magnetRay(st, o, d, opts.magnet) || r;
+  if (r.what !== "plate" && r.what !== "panel" && r.what !== "tf" && r.what !== "lamp" && r.what !== "drone" && !/^(sentry|mech)/.test(r.what) && opts.magnet && st.gun) r = magnetRay(st, o, d, opts.magnet) || r;
   const out = { fired: true, hit: r.what, plate: r.plate, point: r.point, bay: st.bay, magnet: !!r.magnet, gate: r.gate, panel: r.panel };
   if (r.what === "panel") return gateShot(st, r, out);
   if (r.what === "tf") return tfShot(st, r, out);
-  if (r.what === "drone") { const dr = st.drones[r.drone]; dr.alive = false; st.events.push({ kind: "droneDown", x: dr.x, y: dr.y, z: dr.z, what: dr.kind }); return out; }
+  if (r.what === "sentry") return sentryShot(st, r, out);
+  if (r.what === "mech") return mechShot(st, r, out);
+  if (r.what === "mechBody") { out.mech = r.mech; return out; }
+  if (r.what === "drone") { const dr = st.drones[r.drone]; dr.alive = false; focusGain(st, "drone"); st.events.push({ kind: "droneDown", x: dr.x, y: dr.y, z: dr.z, what: dr.kind }); return out; }
   if (r.what === "lamp") { st.gates[r.gate].lightOut = true; st.events.push({ kind: "lightOut", gate: r.gate }); return out; }
   if (r.what !== "plate") return out;
-  if (gun !== st.gun) { out.hit = "sidearm"; return out; }          // bay steel takes the bay's gun
-  if (opts.inBox === false) { out.hit = "outside"; return out; }   // steel only counts from the box
+  if (gun !== st.gun && st.mode === "range") { out.hit = "sidearm"; return out; }   // range mode: the bay's gun (on a course any gun will do: the bay gun's a bonus, user 2026-12-07)
+  if ((CFG.BOX_RULE || st.mode === "range") && opts.inBox === false) { out.hit = "outside"; return out; }   // the box rule: range mode only since the security bays (2026-12-07)
   const b = st.bay, q = bayQuestion(st, b);
   if (st.dead[b][r.plate]) { out.hit = "dead"; return out; }
   const opt = q.options[r.plate];

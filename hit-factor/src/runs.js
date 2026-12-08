@@ -10,14 +10,14 @@
 
 const RANKED = { scope: "all", reloads: "mixed", chapters: false, order: true, mode: "course" };
 const GHOST_HZ = 20, MAX_GHOSTS = 12, GS = 6;   // GS: numbers per sample
-const GHOST_POSE = { run: 0, slide: 1, crouch: 2, wallL: 3, wallR: 4, air: 5, ladder: 6, mantle: 7 };
+const GHOST_POSE = { run: 0, slide: 1, crouch: 2, wallL: 3, wallR: 4, air: 5, ladder: 6, mantle: 7, naruto: 8 };
 // The pose of a player body right now (physics.js fields).
 function poseOf(pl) {
   if (pl.ladder || pl.climb) return GHOST_POSE.ladder;
   if (pl.mantle) return GHOST_POSE.mantle;
   if (pl.wall) return pl.wall.n.x * Math.cos(pl.yaw) - pl.wall.n.z * Math.sin(pl.yaw) > 0 ? GHOST_POSE.wallL : GHOST_POSE.wallR;   // the wall's normal points to your right: the wall is on your left
   if (pl.sliding) return GHOST_POSE.slide;
-  if (!pl.onGround) return GHOST_POSE.air;
+  if (!pl.onGround) return pl.hops >= 1 && Math.hypot(pl.vel.x, pl.vel.z) > 7 ? GHOST_POSE.naruto : GHOST_POSE.air;   // bunny-hopping: the Naruto run (user 2026-12-06)
   return pl.crouched ? GHOST_POSE.crouch : GHOST_POSE.run;
 }
 

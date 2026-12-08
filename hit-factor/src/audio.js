@@ -6,7 +6,47 @@
 // off the berm plus a short diffuse tail). Plate hits are positioned in 3D (PannerNode; the listener
 // follows the camera). Wind is a looping noise bed whose level and brightness follow your speed.
 
-let AC = null, MASTER = null, ECHO = null;
+let AC = null, MASTER = null, ECHO = null, SLOWF = null;
+// A zip straight to the speakers (not through the slow-motion filter): a noise sweep and a pitch glide between f0 and f1.
+function zip(f0, f1, dur) {
+  if (!AC) return;
+  const t = AC.currentTime, n = AC.createBufferSource(), bp = AC.createBiquadFilter(), g = AC.createGain(), o = AC.createOscillator(), og = AC.createGain();
+  n.buffer = noiseBuf(); bp.type = "bandpass"; bp.Q.value = 2.5;
+  bp.frequency.setValueAtTime(f0 * 4, t); bp.frequency.exponentialRampToValueAtTime(f1 * 4, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.32, t + dur * 0.25); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.type = "sawtooth"; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  og.gain.setValueAtTime(0.06, t); og.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  n.connect(bp).connect(g).connect(AC.destination); o.connect(og).connect(AC.destination);
+  n.start(t); n.stop(t + dur + 0.05); o.start(t); o.stop(t + dur + 0.05);
+}
+// Sword bits, also straight to the speakers: a band-passed noise sweep (f0 -> f1), a struck-blade ring (inharmonic partials),
+// a low body thump.
+function swoosh(dur, gain, f0, f1, at = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + at, n = AC.createBufferSource(), bp = AC.createBiquadFilter(), g = AC.createGain();
+  n.buffer = noiseBuf(); bp.type = "bandpass"; bp.Q.value = 1.6;
+  bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + dur * 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  n.connect(bp).connect(g).connect(AC.destination);
+  n.start(t, Math.random()); n.stop(t + dur + 0.05);
+}
+function bladeRing(freqs, dur, gain, at = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + at;
+  freqs.forEach((f, i) => {
+    const o = AC.createOscillator(), g = AC.createGain(), d = dur * (1 - i * 0.18);
+    o.type = "sine"; o.frequency.setValueAtTime(f * (1 + (Math.random() - 0.5) * 0.01), t);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain / (1 + i * 0.5), t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g).connect(AC.destination); o.start(t); o.stop(t + d + 0.05);
+  });
+}
+function thunk(at, gain) {
+  if (!AC) return;
+  const t = AC.currentTime + at, o = AC.createOscillator(), g = AC.createGain();
+  o.type = "sine"; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.25);
+  g.gain.setValueAtTime(gain * 0.5, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t + 0.35);
+}
 const BUF = {};
 const SAMPLES = {
   shot: ["shot-ppq.wav", "shot-1911.wav"], shotFar: ["shot-ppq-far.wav"],
@@ -18,7 +58,11 @@ function audioInit() {
   if (!AC) {
     try {
       AC = new (window.AudioContext || window.webkitAudioContext)();
-      MASTER = AC.createGain(); MASTER.gain.value = 0.7; MASTER.connect(AC.destination);
+      MASTER = AC.createGain(); MASTER.gain.value = 0.7;
+      // Bullet time muffles the world (user 2026-12-06: "cf super hot fast vs slow audio and the zipping noise between the two"):
+      // everything goes through one low-pass that SFX.slow() closes down.
+      SLOWF = AC.createBiquadFilter(); SLOWF.type = "lowpass"; SLOWF.frequency.value = 20000; SLOWF.Q.value = 0.9;
+      MASTER.connect(SLOWF).connect(AC.destination);
       ECHO = AC.createConvolver(); ECHO.buffer = rangeImpulse();
       const wet = AC.createGain(); wet.gain.value = 0.35;
       ECHO.connect(wet).connect(MASTER);
@@ -282,6 +326,84 @@ const SFX = {
   // Drones: a rising whine as one arrives, the zap, the pop when you shoot one down.
   droneIn() { tone(240, 0.6, 0.08, "sawtooth", 0, 1.8); },
   zap() { noise(0.4, 0.6, 3000, "bandpass"); tone(60, 0.35, 0.35, "square", 0, 3); tone(1200, 0.25, 0.12, "sawtooth", 0.02, 0.3); },
+  // Enemies (enemies.js): a charging whine is the tell (get behind something), the bolt a short electric spit.
+  charge(dur = 0.85) { tone(320, dur, 0.07, "sawtooth", 0, 3.2); tone(640, dur, 0.04, "sine", 0, 3.2); },
+  // Into / out of slow motion: the world muffles (or opens back up) and a zip down (or up) between the two.
+  slow(on) {
+    if (!AC || !SLOWF || SFX._slow === on) return;
+    SFX._slow = on;
+    SLOWF.frequency.cancelScheduledValues(AC.currentTime);
+    SLOWF.frequency.setTargetAtTime(on ? 520 : 20000, AC.currentTime, on ? 0.06 : 0.12);
+    if (on) zip(1400, 90, 0.42); else zip(110, 1500, 0.3);
+  },
+  fieldDown() { tone(220, 0.9, 0.3, "sawtooth", 0, 0.25); noise(0.8, 0.35, 1800, "bandpass"); tone(1400, 0.4, 0.1, "square", 0, 0.2); },   // a containment field collapsing
+  fieldHum(level) {
+    if (!AC) return;
+    if (!SFX._fh) { const o = AC.createOscillator(), g = AC.createGain(), f = AC.createBiquadFilter(); o.type = "sawtooth"; o.frequency.value = 60; f.type = "lowpass"; f.frequency.value = 320; g.gain.value = 0; o.connect(f).connect(g).connect(MASTER); o.start(); SFX._fh = g; }
+    SFX._fh.gain.setTargetAtTime(Math.min(0.07, level * 0.07), AC.currentTime, 0.15);
+  },
+  checkpoint() { tone(1320, 0.12, 0.08, "sine"); tone(1760, 0.18, 0.07, "sine", 0.07); },
+  lock() { tone(2600, 0.07, 0.16, "square"); tone(2600, 0.07, 0.16, "square", 0.11); tone(3100, 0.12, 0.14, "square", 0.22); },   // locked: move NOW
+  shotDown() { noise(0.35, 0.6, 2400, "bandpass"); tone(90, 0.5, 0.4, "sawtooth", 0, 0.4); tone(1400, 0.3, 0.15, "square", 0.02, 0.3); },
+  slash() { noise(0.16, 0.4, 2600, "bandpass"); tone(180, 0.18, 0.1, "sawtooth", 0, 1.8); tone(900, 0.12, 0.05, "sine", 0, 0.5); },   // the laser knife: a whoosh with a hum in it
+  katana() { noise(0.3, 0.55, 3200, "bandpass"); tone(120, 0.45, 0.18, "sawtooth", 0, 2.6); tone(2400, 0.25, 0.08, "sine", 0.02, 0.6); },   // cranked up: a bigger, ringing cut
+  // The finisher's sword (user 2026-12-07: "need some sword noises in the finisher"). Straight to the speakers, past the slow-motion
+  // muffle (the finisher is slow motion): a bright "shing" as the blade runs out, a whoosh + bite + ring on each right answer,
+  // a dull clash on a wrong one, a flurry for the kill.
+  // Shot down (user 2026-12-07: "more dramatic if we die to robot"): straight to the speakers, past the slow-motion muffle the
+  // world drops into - a hard hit, a low boom, ringing ears, two heartbeats; the mech adds a grinding roar.
+  death(mech) {
+    if (!AC) return;
+    thunk(0, 1.4); swoosh(0.35, 0.6, 3000, 400); thunk(0.05, 1);
+    const t = AC.currentTime;
+    const o = AC.createOscillator(), g = AC.createGain();                 // the ringing in your ears
+    o.type = "sine"; o.frequency.value = 3700;
+    g.gain.setValueAtTime(0.0001, t + 0.15); g.gain.exponentialRampToValueAtTime(0.05, t + 0.4); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+    o.connect(g).connect(AC.destination); o.start(t + 0.15); o.stop(t + 2);
+    const b = AC.createOscillator(), bg = AC.createGain();                // the boom under it
+    b.type = "sine"; b.frequency.setValueAtTime(70, t); b.frequency.exponentialRampToValueAtTime(28, t + 1.4);
+    bg.gain.setValueAtTime(0.5, t); bg.gain.exponentialRampToValueAtTime(0.0001, t + 1.5);
+    b.connect(bg).connect(AC.destination); b.start(t); b.stop(t + 1.6);
+    thunk(0.75, 0.7); thunk(0.95, 0.5); thunk(1.45, 0.45); thunk(1.65, 0.32);   // heartbeats
+    if (mech) {
+      const r = AC.createOscillator(), rf = AC.createBiquadFilter(), rg = AC.createGain();
+      r.type = "sawtooth"; r.frequency.setValueAtTime(95, t + 0.25); r.frequency.exponentialRampToValueAtTime(38, t + 1.5);
+      rf.type = "lowpass"; rf.frequency.value = 700; rf.Q.value = 6;
+      rg.gain.setValueAtTime(0.0001, t + 0.25); rg.gain.exponentialRampToValueAtTime(0.22, t + 0.45); rg.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
+      r.connect(rf).connect(rg).connect(AC.destination); r.start(t + 0.25); r.stop(t + 1.7);
+      swoosh(0.9, 0.18, 300, 120, 0.3);
+    }
+  },
+  // The mech going up: a crack, a deep boom with a long tail, debris rattling down after.
+  explode() {
+    if (!AC) return;
+    const t = AC.currentTime;
+    swoosh(0.08, 0.9, 6000, 1500); thunk(0, 1.6); thunk(0.03, 1.2);
+    const n = AC.createBufferSource(), lp = AC.createBiquadFilter(), g = AC.createGain();
+    n.buffer = noiseBuf(); lp.type = "lowpass"; lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(120, t + 2.2);
+    g.gain.setValueAtTime(0.9, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+    n.connect(lp).connect(g).connect(AC.destination); n.start(t, Math.random()); n.stop(t + 2.5);
+    const b = AC.createOscillator(), bg = AC.createGain();
+    b.type = "sine"; b.frequency.setValueAtTime(60, t); b.frequency.exponentialRampToValueAtTime(24, t + 1.8);
+    bg.gain.setValueAtTime(0.8, t); bg.gain.exponentialRampToValueAtTime(0.0001, t + 1.9);
+    b.connect(bg).connect(AC.destination); b.start(t); b.stop(t + 2);
+    for (let k = 0; k < 7; k++) bladeRing([300 + Math.random() * 500, 900 + Math.random() * 900], 0.25, 0.05, 0.6 + Math.random() * 1.1);   // bits landing
+  },
+  swordDraw() { swoosh(0.5, 0.3, 1800, 7000); bladeRing([2350, 3540, 5120, 7020], 1.4, 0.08, 0.06); },
+  swordCut(k = 0) {
+    swoosh(0.22, 0.42, 900 + k * 120, 4200);
+    swoosh(0.08, 0.35, 5000, 2200, 0.13);                                 // the bite through the armour
+    bladeRing([1650 + k * 90, 2480 + k * 130, 3910, 5600], 0.9, 0.07, 0.15);
+    thunk(0.15, 0.5);
+  },
+  swordClash() { bladeRing([820, 1270, 1960, 3100], 0.6, 0.12, 0); swoosh(0.12, 0.35, 2600, 900); thunk(0, 0.7); },
+  swordFlurry() { for (let k = 0; k < 6; k++) { swoosh(0.14, 0.3, 1200 + k * 300, 5200, k * 0.07); } bladeRing([1900, 2870, 4300, 6100], 1.6, 0.09, 0.45); thunk(0.42, 0.9); },
+  dronePopUp() { tone(180, 0.35, 0.12, "sawtooth", 0, 3.2); noise(0.25, 0.25, 1800, "bandpass"); tone(1600, 0.08, 0.1, "square", 0.18); },   // up over the wall
+  droneBy() { tone(260, 0.7, 0.07, "sawtooth", 0, 0.55); noise(0.6, 0.12, 900, "bandpass"); },   // a drone passing close: once, not a hum
+  bolt() { noise(0.12, 0.35, 2600, "bandpass"); tone(1500, 0.16, 0.12, "square", 0, 0.35); },
+  mechWake() { tone(55, 1.4, 0.4, "sawtooth", 0, 1.25); tone(82, 1.2, 0.25, "square", 0.1, 0.9); noise(0.9, 0.2, 300, "lowpass"); },
+  mechStomp() { tone(48, 0.25, 0.3, "sine", 0, 0.6); noise(0.12, 0.18, 400, "lowpass"); },
+  mechDown() { tone(70, 1.6, 0.45, "sawtooth", 0, 0.4); noise(1.4, 0.4, 600, "lowpass"); tone(900, 0.6, 0.12, "square", 0.2, 0.3); },
   dronePop() { noise(0.25, 0.55, 2500); tone(700, 0.18, 0.18, "square", 0, 0.25); },
   // The rotor hum of the nearest drone: one oscillator pair kept running, its level set each frame (0..1).
   hum(level) {

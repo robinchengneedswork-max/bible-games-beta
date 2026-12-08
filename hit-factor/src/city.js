@@ -62,7 +62,7 @@ function dressCity(course) {
   for (const d of decks) {
     const roofY = d.min[1];
     let x0 = d.min[0], x1 = d.max[0];
-    for (const s of d.field ? [] : [-1, 1]) {
+    for (const s of d.field || d.indoor ? [] : [-1, 1]) {   // no roof beside a hall's deck: you'd walk round it
       const ext = R(2, 4.5);
       const rx0 = s > 0 ? d.max[0] : d.min[0] - ext, rx1 = s > 0 ? d.max[0] + ext : d.min[0];
       if (hitsBox(rx0, d.min[2], rx1, d.max[2], d) || onRoute(rx0, d.min[2], rx1, d.max[2])) continue;
@@ -90,6 +90,24 @@ function dressCity(course) {
     deco.push({ type: "body", min: [x0, STREET, d.min[2]], max: [x1, roofY, d.max[2]] });
     fps.push([x0, d.min[2], x1, d.max[2]]);
   }
+  // Indoors (a hall, the mech's warehouse) is inside the next building (user 2026-12-06: "the indoor sections just look like a
+  // gray box slapped on top of a building - we want it to be actually inside the next building"): its shell drawn as the
+  // tower's facade - sides, back with the way out, front with the way in - and a few storeys over its roof. Outward-facing
+  // boxes only, so from inside you see the room's own walls.
+  for (const sh of course.shells || []) {
+    const t = 0.35, y0 = sh.y, y1 = sh.top, up = y1 + R(4, 16), x0 = sh.x0 - t, x1 = sh.x1 + t;
+    deco.push({ type: "body", min: [x0, y0, sh.z0], max: [sh.x0, up, sh.z1] });                // its sides
+    deco.push({ type: "body", min: [sh.x1, y0, sh.z0], max: [x1, up, sh.z1] });
+    deco.push({ type: "body", min: [sh.x0, y1, sh.z0], max: [sh.x1, up, sh.z1] });              // the floors above
+    const face = (z, hole) => {                                                                // a wall with its doorway left open
+      const [a, b, h] = hole;
+      deco.push({ type: "body", min: [x0, y0, z], max: [a, y1, z + t] });
+      deco.push({ type: "body", min: [b, y0, z], max: [x1, y1, z + t] });
+      deco.push({ type: "body", min: [a, y0 + h, z], max: [b, y1, z + t] });
+    };
+    face(sh.z0 - t, sh.front);
+    face(sh.z1, sh.back);
+  }
   // The pits under the hard sections (world.js bail) are the roofs of lower buildings.
   for (const b of boxes.filter(b => b.kind === "pit")) deco.push({ type: "body", min: [b.min[0], STREET, b.min[2]], max: [b.max[0], b.min[1], b.max[2]] });
   // The bays' range floors stand on buildings too.
@@ -116,9 +134,9 @@ function dressCity(course) {
     // on it"): the body behind the wall, street to roof, and over the wall's top. Collision only ("face": the
     // tower is drawn from b.vis). Its inner face is the wall's plane, so wall-runs see one flat face.
     const bx0 = out > 0 ? b.max[0] : x0, bx1 = out > 0 ? x1 : b.min[0];
-    boxes.push({ min: [bx0, STREET, b.min[2]], max: [bx1, b.vis.max[1], b.max[2]], kind: "face", tower: true });
-    boxes.push({ min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], b.vis.max[1], b.max[2]], kind: "face", tower: true });
-    if (b.min[1] > STREET) boxes.push({ min: [b.min[0], STREET, b.min[2]], max: [b.max[0], b.min[1], b.max[2]], kind: "face", tower: true });   // and under it
+    boxes.push({ min: [bx0, STREET, b.min[2]], max: [bx1, b.vis.max[1], b.max[2]], kind: "face", tower: true, towerOf: b });
+    boxes.push({ min: [b.min[0], b.max[1], b.min[2]], max: [b.max[0], b.vis.max[1], b.max[2]], kind: "face", tower: true, towerOf: b });
+    if (b.min[1] > STREET) boxes.push({ min: [b.min[0], STREET, b.min[2]], max: [b.max[0], b.min[1], b.max[2]], kind: "face", tower: true, towerOf: b });   // and under it
     // A verse sprayed on the tower face, above the run (never over the red marks on the wall itself).
     if (rng() < 0.75) b.vis.tag = { text: CITY_TAGS[(course.seed + tags++) % CITY_TAGS.length], face: out > 0 ? b.min[0] : b.max[0], nx: -out,
                                      y: b.max[1] + 2.2, z0: b.min[2], z1: b.max[2] };

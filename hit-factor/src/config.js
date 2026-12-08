@@ -35,12 +35,61 @@ const CFG = {
   GATE_RANGE: 45,         // m: breakers further than this don't take hits
   SPOT_TIME: 0.35,        // s in a searchlight's pool before it has you
   SPOT_MAX: 2,            // the most extra locks searchlights can put on one gate
-  DRONE_FIRST: 7,         // s of clock before the first nuisance drone (drones.js)
-  DRONE_EVERY: [9, 15],   // s between them (seeded)
+  NEST_P: 0.5,            // chance a plain piece has a drone nest: a parapet, a drone behind it (world.js; no timer any more)
+  NEST_R: 16,             // m: come this near (on its level) and it pops up
   DRONE_SPEED: 7.5,       // m/s: a sprint (9) leaves one behind
   DRONE_R: 0.5,           // m: hit ball
   DRONE_ZAP_R: 0.9,       // m from your head: it zaps you
   DRONE_ZAP: 1.1,         // s of static on the screen
+  DRONE_LOOK: 0.25,       // s between a drone's look round for walls near it (it flies round them, never through)
+
+  // Indoors + enemies (user 2026-12-05: "indoors, closer spaces ... to hit or run from enemies"; big mechs where you
+  // "shoot the right parts in order", QTE finishes, right-click bullet time as a recharging resource).
+  HALL_P: 0.45,           // chance a leg of a generated course has a hall (world.js), after its first piece
+  MECH_P: 0.75,           // chance a generated course has a mech arena (one, on a seeded leg)
+  SENTRY_RANGE: 24,       // m: a ceiling sentry sees you this far (and with nothing in between)
+  SENTRY_CHARGE: 0.6,     // s its laser tracks you before it locks (get behind something)
+  SENTRY_COOL: 1.4,       // s between shots
+  LOCK_TIME: 0.32,        // s the laser holds still, bright, on the spot it will hit (user 2026-12-06: "it locks on and has a split
+                          // second for me to dodge right before they shoot"): keep going as you were and you're there
+  HIT_BACK: 2,            // a hit sets you back this many s along your own path (user: "if i get hit i respawn like falling off")
+  HIT_SAFE: 1.2,          // s after a hit nothing can hit you again
+  SENTRY_HP: 2,
+  BOLT_SPEED: 45,         // m/s: a sentry's / mech's bolt (was 19: running in a line outran it); the lock is the dodge window
+  BOLT_R: 0.42,           // m from your body: it zaps you (as a drone does)
+  MECH_HP_LOCK: 3,        // s its armour locks after a wrong plate (and it opens fire)
+  MECH_FIRE_EVERY: 1.7,   // s between volleys (was 2.2: it fights with its gun now, 2026-12-07)
+  MECH_TELL: 0.7,         // s of laser tracking you, then LOCK_TIME locked, then the volley at the locked spot
+  MECH_VOLLEY: 2,
+  MECH_SPEED: 2.4,        // m/s: it walks after you round the warehouse floor
+  MECH_NEAR: 10,          // m: closer than this it backs off (user 2026-12-07: not "just walk straight up to you")
+  MECH_FAR: 17,           // m: further than this it comes on; in between it strafes
+  MECH_STRAFE_T: 2.6,     // s (about) before it changes strafe direction
+  MECH_COVER: 2.4,        // s behind a crate stack after a plate comes off
+  MECH_COVER_R: 14,       // m: the furthest cover it runs for
+  MECH_COVER_RUN: 1.7,    // its speed into cover, x MECH_SPEED
+  DEATH_T: 1.9,           // real s: shot down, you see it (fall, roll, the world near-stopped, look at who did it), then the checkpoint
+  DEATH_SCALE: 0.12,      // the world while you go down
+  MECH_CLIMB_WAIT: 1.6,   // s you have to be up on the 2F (or down off it) before it takes the stairs after you
+  QTE_SLAM: 13,           // m/s: a wrong finisher answer throws you back (and up 5 m/s); it gets up with an easy question
+  MECH_WAKE: 34,          // m: it wakes when you're this near
+  MECH_FINISH_R: 7,       // m: walk this close to the kneeling mech, E = the finisher
+  QTE_N: 3,               // right answers to finish it
+  QTE_TIME: 6,            // real s per QTE question
+  QTE_SCALE: 0.06,        // the world during the finisher
+  // Focus (right mouse): bullet time you spend and earn back.
+  FOCUS_MAX: 6,           // real s of it, full (user 2026-12-06: more of it, anywhere - "people can actually slow down and read")
+  BOX_RULE: false,        // hits only count with your feet in the shooting box (user 2026-12-07 dropped it: "less target practice")
+  MELEE_R: 2.6,           // m: the laser knife's reach (enemies.js stageMelee)
+  MELEE_ARC: 0.75,        // rad either side of where you look
+  MELEE_COOL: 0.32,       // s between slashes
+  MELEE_HITS: 2,          // a slash on the mech's armour counts as this many shots
+  BT_PLAYER: 2,           // in any bullet time you move this many times faster than the world (0.3 -> 0.6), never past real time
+  FOCUS_SCALE: 0.3,       // the world (and the clock) while you hold it
+  FOCUS_REGEN: 0.45,      // real s back per real s, once you've let go for FOCUS_DELAY
+  FOCUS_DELAY: 0.6,
+  FOCUS_MIN: 0.4,         // need this much to start it
+  FOCUS_KILL: { drone: 0.7, sentry: 1, part: 0.8, mech: 4 },   // focus back for a kill
   TURN_P: 0.75,           // chance the course turns 90 deg at a bay (away from its range); campaigns pass opts.turns        // chance a plain section (gap/climb/steps/stones/drop/fork/field) gets an optional wall along one edge
   SLIDE_FRICTION: 0.9,
   SLIDE_END: 2.6,
