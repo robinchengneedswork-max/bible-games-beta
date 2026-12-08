@@ -22,7 +22,7 @@
 // Redis: hf:b:<stage> zset pid -> total ms (lower is better) · hf:r:<stage> hash pid -> run JSON ·
 // hf:g:<stage>:<pid> the ghost (top GHOSTS only) · hf:ip:<ip> posts this minute. Everything expires.
 
-const BOARD = { TOP: 20, GHOSTS: 10, NAME: 16, MIN_T: 15, MAX_T: 900, HZ: 20, GS: 6, MAX_HS: 26, MAX_RESPAWNS: 40,
+const BOARD = { TOP: 20, GHOSTS: 10, NAME: 16, MIN_T: 15, MAX_T: 900, HZ: 20, GS: 6, MAX_HS: 34, MAX_RESPAWNS: 40,
   PER_MIN: 12, KEEP_DAILY: 40 * 864e2, KEEP_WEEKLY: 120 * 864e2, KEEP_ADVENT: 400 * 864e2 };
 
 // The stage keys runs.js makes (UTC day, ISO week) - here so the server knows which stages are live.
@@ -76,6 +76,8 @@ function checkRun(m, now = Date.now()) {
     if (!(dt > 0 && dt < 1.5)) return "ghost has a gap";
     const d = Math.hypot(s[b + 1] - s[a + 1], s[b + 3] - s[a + 3]);
     if (Math.hypot(d, s[b + 2] - s[a + 2]) > 6) { if (++respawns > BOARD.MAX_RESPAWNS) return "too many respawns"; continue; }   // runs.js ghostAt's respawn test
+    // Against the run CLOCK: in slow motion (focus, a drill's bullet time) you move BT_PLAYER 2x the world, and the clock runs with the
+    // world, so a 15.5 m/s cap reads as 31 m/s of clock (2026-12-07: legit runs using focus were refused at the old 26).
     if (d / dt > BOARD.MAX_HS) return "faster than anyone runs";
   }
   return null;
