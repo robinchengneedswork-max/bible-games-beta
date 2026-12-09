@@ -561,6 +561,19 @@ function lineDrills(line, door) {
   return Array.from({ length: DRILLS }, (_, i) => { const k = (start + i * 3) % n; return { title: "Matthew 1: the line, in order", items: line.slice(k, k + 3), refs: ["Matthew 1"] }; });
 }
 
+// The tutorial (src/tutorial.js): an ordinary stage made of easy questions (corpus tier 1 / the essentials), so the
+// run teaches the game, not the Bible. Bay 1 has no order question (the make-ready is enough to learn there).
+function buildTutorial(bank) {
+  const T = buildStage(bank, { seed: 6100, scope: "all", reloads: "books", chapters: false, order: true });
+  const rng = K.seededRng(K.hash("tutorial"));
+  const easy = K.shuffle(shortQuestions(bank, "all", false).filter(q => q.easy), rng).map(q => contentQ(q, rng)).filter(q => q.options.length >= 3);
+  let k = 0; const next = () => easy[k++ % easy.length];
+  T.bays.forEach((b, i) => { b.questions = b.questions.map(q => q.kind === "order" && i > 0 ? q : next()); });
+  T.mech.picks = T.mech.picks.map(next);
+  T.doors = easy.filter(q => q.options.length === 4).slice(k, k + 12);
+  return Object.assign(T, { tutorial: true });
+}
+
 // One door's stage content: { advent: door, title, part, bays, drills }.
 function buildAdvent(bank, door) {
   door = Math.max(1, Math.min(ADVENT_DOORS + 1, door | 0 || 1));
@@ -635,7 +648,7 @@ function menu(bank) {
   return { scopes: bank.scopes.map(s => ({ ...s, n: shortQuestions(bank, s.key).length, nNoChapter: shortQuestions(bank, s.key, false).length })), reloadSets: reloadSets(bank), advent: bank.advent ? adventDoors(bank) : [], col: colStages(bank) };
 }
 
-module.exports = { tfClaims, buildColossians, colStages, COL_N, buildStage, buildAdvent, gateQuestions, oddOneOut, fillBlanks, adventPlan, ADVENT_PARTS, ADVENT_DOORS, menu, shortQuestions, isChapterQ, orderQuestions, reloadSets, MAX_OPTION, PER_BAY, BAYS };
+module.exports = { buildTutorial, tfClaims, buildColossians, colStages, COL_N, buildStage, buildAdvent, gateQuestions, oddOneOut, fillBlanks, adventPlan, ADVENT_PARTS, ADVENT_DOORS, menu, shortQuestions, isChapterQ, orderQuestions, reloadSets, MAX_OPTION, PER_BAY, BAYS };
 
   },
   };
@@ -657,6 +670,7 @@ module.exports = { tfClaims, buildColossians, colStages, COL_N, buildStage, buil
     async get(p) {
       const url = new URL(p, location.href), q = url.searchParams, bank = await bankP;
       if (url.pathname.endsWith("/menu")) return C.menu(bank);
+      if (url.pathname.endsWith("/stage") && q.get("tutorial")) return C.buildTutorial(bank);
       if (url.pathname.endsWith("/stage") && q.get("col")) return C.buildColossians(bank, +q.get("col"));
       if (url.pathname.endsWith("/stage") && q.get("advent")) return C.buildAdvent(bank, +q.get("advent"));
       if (url.pathname.endsWith("/stage")) return C.buildStage(bank, { seed: (+q.get("seed") >>> 0) || 1, scope: q.get("scope") || "all", reloads: q.get("reloads") || "mat", chapters: q.get("chapters") === "1", order: q.get("order") === "1" });

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hit Factor</title>
 <link rel="stylesheet" href="style.css">
-<meta name="hit-factor-build" content="2026-12-08 16:00">
+<meta name="hit-factor-build" content="2026-12-09 00:44">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -43,26 +43,68 @@
 
 <section id="menu" class="overlay">
   <div class="card">
-    <h1>Hit Factor</h1>
-    <p class="tag">Run the course. Pick up the pistol. Shoot the right answer.</p>
-    <div class="pick"><label>Stage</label><button data-kind="-1">◀</button><div id="kind-name"></div><button data-kind="1">▶</button></div>
-    <div class="pick" id="door-row"><label id="door-label">Door</label><button data-door="-1">◀</button><div id="door-name"></div><button data-door="1">▶</button></div>
-    <div class="pick" id="ghost-row"><label>Ghost</label><button data-ghost>◀</button><div id="ghost-name"></div><button data-ghost>▶</button></div>
-    <div class="pick seed"><label>Course</label><div id="seed-name"></div><button id="reroll">New course</button></div>
-    <div class="pick rule"><label>Mode</label><button data-toggle="mode">◀</button><div id="mode-name"></div><button data-toggle="mode">▶</button></div>
-    <div class="pick rule"><label>Targets</label><button data-pick="scope" data-dir="-1">◀</button><div id="scope-name"></div><button data-pick="scope" data-dir="1">▶</button></div>
-    <div class="pick rule"><label>Chapter Qs</label><button data-toggle="chapters">◀</button><div id="chapters-name"></div><button data-toggle="chapters">▶</button></div>
-    <div class="pick rule"><label>Order Qs</label><button data-toggle="order">◀</button><div id="order-name"></div><button data-toggle="order">▶</button></div>
-    <div class="pick rule"><label>Reloads</label><button data-pick="reloads" data-dir="-1">◀</button><div id="reload-name"></div><button data-pick="reloads" data-dir="1">▶</button></div>
-    <div class="pick motion"><label>Camera motion</label><input type="range" class="camk" id="camk-menu" min="0" max="2" step="0.1"><div class="camk-val"></div></div>
-    <div class="pick"><label>Christmas</label><button data-xmas="-1">◀</button><div id="xmas-name"></div><button data-xmas="1">▶</button></div>
+    <div class="mpage" data-page="home">
+      <h1>Hit Factor</h1>
+      <p class="tag">Run the course. Pick up the pistol. Shoot the right answer.</p>
+      <div class="tiles">
+        <button class="tile" data-go="daily"><b>Daily</b><small id="t-daily"></small></button>
+        <button class="tile" data-go="weekly"><b>Weekly</b><small id="t-weekly"></small></button>
+        <button class="tile" data-go="free"><b>Free run</b><small>any course, your own rules</small></button>
+        <button class="tile" data-go="campaigns"><b>Campaigns</b><small>The Letter Road · Advent calendar</small></button>
+        <button class="tile wide" data-go="tutorial"><b>Tutorial</b><small>new here? one short run: every move, the pistol, the drills, a gate, a hall and a mech</small></button>
+      </div>
+      <div class="pick motion"><label>Camera motion</label><input type="range" class="camk" id="camk-menu" min="0" max="2" step="0.1"><div class="camk-val"></div></div>
+    </div>
+    <div class="mpage" data-page="ranked">
+      <button class="back" data-go="home">◀ Back</button>
+      <h2 id="rk-title"></h2>
+      <p class="tag" id="rk-sub"></p>
+      <p class="rk-lead" id="rk-lead"></p>
+      <div class="pick" id="ghost-row"><label>Ghost</label><button data-ghost>◀</button><div id="ghost-name"></div><button data-ghost>▶</button></div>
+      <p class="rk-rules" id="rk-rules"></p>
+    </div>
+    <div class="mpage" data-page="free">
+      <button class="back" data-go="home">◀ Back</button>
+      <h2>Free run</h2>
+      <p class="tag">Your own settings, any course. Not on the boards.</p>
+      <div class="pick seed"><label>Course</label><div id="seed-name"></div><button id="reroll">New course</button></div>
+      <div class="pick rule"><label>Mode</label><button data-toggle="mode">◀</button><div id="mode-name"></div><button data-toggle="mode">▶</button></div>
+      <div class="pick rule"><label>Targets</label><button data-pick="scope" data-dir="-1">◀</button><div id="scope-name"></div><button data-pick="scope" data-dir="1">▶</button></div>
+      <div class="pick rule"><label>Chapter Qs</label><button data-toggle="chapters">◀</button><div id="chapters-name"></div><button data-toggle="chapters">▶</button></div>
+      <div class="pick rule"><label>Order Qs</label><button data-toggle="order">◀</button><div id="order-name"></div><button data-toggle="order">▶</button></div>
+      <div class="pick rule"><label>Reloads</label><button data-pick="reloads" data-dir="-1">◀</button><div id="reload-name"></div><button data-pick="reloads" data-dir="1">▶</button></div>
+    </div>
+    <div class="mpage" data-page="campaigns">
+      <button class="back" data-go="home">◀ Back</button>
+      <h2>Campaigns</h2>
+      <p class="tag">Fixed stages, the same for everyone, each with its own board.</p>
+      <div class="tiles two">
+        <button class="tile road-tile" data-go="colossians"><b>The Letter Road</b><small>Colossians, passage by passage: carry Paul's letter from Rome to Colossae. 15 stages.</small><i id="t-col"></i></button>
+        <button class="tile door-tile" data-go="advent"><b>Advent calendar</b><small>A door a day to Christmas: the promise, the prophets, the line, the birth, the Word made flesh.</small><i id="t-adv"></i></button>
+      </div>
+    </div>
+    <div class="mpage" data-page="colossians">
+      <button class="back" data-go="campaigns">◀ Campaigns</button>
+      <h2>The Letter Road</h2>
+      <p class="tag">You are Tychicus (Col 4:7-9). Each stop is a passage: every question once, its verses at the gates.</p>
+      <div id="road"></div>
+      <div class="sel" id="col-sel"></div>
+    </div>
+    <div class="mpage" data-page="advent">
+      <button class="back" data-go="campaigns">◀ Campaigns</button>
+      <h2>Advent calendar</h2>
+      <p class="tag">A door opens each day in December. Snow, lights and carols come with it.</p>
+      <div id="doors"></div>
+      <div class="sel" id="adv-sel"></div>
+      <div class="pick"><label>Christmas</label><button data-xmas>◀</button><div id="xmas-name"></div><button data-xmas>▶</button></div>
+    </div>
     <button id="go" class="go">Start</button>
-    <div class="keys">
+    <details class="keys"><summary>Controls</summary>
       <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk, <kbd>Shift</kbd> toggles sprint (off when you let go of <kbd>W</kbd>) · <kbd>Space</kbd> jump · <kbd>Ctrl</kbd> / <kbd>C</kbd> crouch, slide at a sprint · hold <kbd>W</kbd> into a ledge to mantle · jump at a wall and hold <kbd>W</kbd> to wall-run, <kbd>Space</kbd> to kick off</p>
       <p><kbd>Tab</kbd> hide / show the brief (the next bay's questions, answers where the plates stand) · <kbd>E</kbd> pick up the pistol · <kbd>Q</kbd> / <kbd>E</kbd> lean round cover, <kbd>C</kbd> crouch for a low port (hits only count with your feet in the box) · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> each step of the make-ready / reload = the next item of your list, in order · <kbd>R</kbd> reload (any time, with bullet time) · on the run your hand holds a laser knife: click slashes (drones, sentries, the mech's armour), right-click draws your pistol into the sights, <kbd>H</kbd> holsters it</p>
       <p>Mouse to aim, click to fire, hold right-click (or <kbd>F</kbd>) for the sights and slow motion (the meter under the crosshair; kills top it up, you move faster than the world in it). Answers float over their targets. Shoot the plate with the right answer: it takes three hits. A wrong plate is a no-shoot: +5 s. <kbd>Esc</kbd> pause · <kbd>Backspace</kbd> restart.</p>
-      <p class="esv">Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.</p>
-    </div>
+    </details>
+    <p class="esv">Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. Used by permission. All rights reserved.</p>
   </div>
 </section>
 
@@ -101,6 +143,7 @@
 <script src="src/runs.js"></script>
 <script src="src/advent.js"></script>
 <script src="src/colossians.js"></script>
+<script src="src/tutorial.js"></script>
 <script src="src/board.js"></script>
 <script src="src/camfeel.js"></script>
 <script src="src/audio.js"></script>

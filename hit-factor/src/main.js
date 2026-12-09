@@ -20,15 +20,16 @@ document.addEventListener("input", e => {
   try { localStorage.setItem("hitfactor.camk", String(G.camK)); } catch (e2) { /* private window */ }
 });
 
+const TUT_Q = new URLSearchParams(location.search).has("tutorial");   // ?tutorial: the full help text on any run
 const G = {
-  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily", ghostPick: "mine", door: 1, colN: 1,
+  menu: null, scope: "all", reloads: "mat", seed: newSeed(), mode: "course", chapters: false, order: true, kind: "daily", ghostPick: "mine", door: 1, colN: 1, page: "home", xmasPref: "music",
   course: null, content: null, st: null, pl: null, bot: null,
   playing: false, paused: false, acc: 0, last: 0, now: 0,
   camK: 1, keys: new Set(), jumpEdge: false, fireEdge: false, useEdge: false, ads: false, adsK: 0, kick: 0, roll: 0, flags: {},
   rec: { p: 0, pv: 0, y: 0, yv: 0 },                         // recoil: a spring on the aim
   vk: { z: 0, zv: 0, rx: 0, rxv: 0, rz: 0, rzv: 0 },          // the gun's kick in the hands
   bloom: 0, leanK: 0, hitmark: null,
-  tutorial: new URLSearchParams(location.search).has("tutorial"),   // the full help text (a tutorial level would set this)
+  tutorial: TUT_Q,   // the full help text (a tutorial level would set this)
 };
 document.body.classList.toggle("tutorial", G.tutorial);
 // The Bible half: from serve.js (local, flags into bible-corpus/flags.json), or - on the static website build
@@ -47,69 +48,122 @@ if (api.exportFlags) {
 function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
 
 // ------------------------------------------------------------------------------------- menu
+// (user 2026-12-08: buttons, not a wall of dials) Home = Daily / Weekly / Free / Campaigns; Free holds the
+// dials; Campaigns = The Letter Road (a road of 15 stops) and the Advent calendar (a wall of doors).
+// Christmas looks only come with the advent doors (xmasPref: lights, or lights + music).
 async function loadMenu() {
   G.menu = await api.get("/menu");
   try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine", door: saved.door || 0, colN: Math.max(1, Math.min(COL_N, saved.colN || 1)) });
   // Advent: the saved door if it's open, else the newest one open today.
   if (!(G.door >= 1 && G.door <= ADVENT_N + 1 && adventOpen(G.door, new Date()))) G.door = adventToday(new Date()); } catch (e) { /* none */ }
   try { const k = parseFloat(localStorage.getItem("hitfactor.camk")); if (k >= 0 && k <= 2) G.camK = k; } catch (e) { /* none */ }
-  SEASON.mode = seasonDefault();
-  try { const x = localStorage.getItem("hitfactor.xmas"); if (XMAS_MODES.includes(x)) SEASON.mode = x; } catch (e) { /* none */ }
+  try { const x = localStorage.getItem("hitfactor.xmas"); if (x === "lights" || x === "music") G.xmasPref = x; } catch (e) { /* none */ }
+  SEASON.mode = "off";
+  G.page = "home";
+  { const h = /page=([a-z]+)/.exec(location.hash); if (h) { goPage(h[1]); return showCamK(); } }   // #page=advent opens a menu page (screenshots)
   showCamK();
   drawMenu();
 }
-// The stage on the menu now: daily / weekly (fixed rules, everyone the same course) or free (your picks).
 const KINDS = ["daily", "weekly", "advent", "colossians", "free"];
+const PAGE_KIND = { ranked: null, free: "free", colossians: "colossians", advent: "advent" };   // pages with a Start button
 const curStage = () => stageFor(G.kind, new Date(), G.seed, G.kind === "colossians" ? G.colN : G.door);
 const rulesNow = () => curStage().rules || { scope: G.scope, reloads: G.reloads, chapters: G.chapters, order: G.order, mode: G.mode };
 const keyOf = (stg, r) => stg.key || "free:" + rulesKey(stg.seed, r);
 const fmtLeft = ms => (ms > 864e5 ? Math.floor(ms / 864e5) + " d " : "") + Math.floor((ms % 864e5) / 36e5) + " h";
+const bestTxt = key => { const b = bestFor(localStorage, key); return b ? b.total.toFixed(2) + " s" : ""; };
+// Advent doors hang scrambled, like a real calendar (fixed, so a door is always in the same place).
+const DOOR_ORDER = [7, 18, 3, 22, 12, 1, 15, 9, 24, 5, 20, 11, 2, 17, 13, 23, 6, 10, 19, 4, 14, 21, 8, 16];
+function goPage(p) {
+  if (p === "tutorial") { G.kind = "tutorial"; G.page = "home"; start(true); return; }   // no page: straight in
+  if (p === "daily" || p === "weekly") { G.kind = p; p = "ranked"; }
+  else if (PAGE_KIND[p]) G.kind = PAGE_KIND[p];
+  G.page = p;
+  drawMenu();
+}
+for (const b of document.querySelectorAll("[data-go]")) b.onclick = () => goPage(b.dataset.go);
 function drawMenu() {
-  const ranked = G.kind !== "free", R0 = rulesNow();
+  const now = new Date(), page = G.page || "home";
+  for (const el of document.querySelectorAll("#menu .mpage")) el.classList.toggle("on", el.dataset.page === page);
+  const starts = page in PAGE_KIND;
+  $("#go").classList.toggle("hidden", !starts);
   { const sc = G.menu.scopes.find(s => s.key === G.scope) || G.menu.scopes[0], rl = G.menu.reloadSets.find(s => s.key === G.reloads) || G.menu.reloadSets[0]; G.scope = sc.key; G.reloads = rl.key; }
+  const R0 = rulesNow(), stg = curStage();
   const sc = G.menu.scopes.find(s => s.key === R0.scope) || G.menu.scopes[0], rl = G.menu.reloadSets.find(s => s.key === R0.reloads) || G.menu.reloadSets[0];
-  const stg = curStage(), best = bestFor(localStorage, keyOf(stg, R0));
-  const advent = G.kind === "advent", col = G.kind === "colossians";
-  $("#kind-name").innerHTML = col ? "Colossians<small>the letter passage by passage: every question once, its verses at the gates" + (best ? " · your best " + best.total.toFixed(2) + " s" : "") + "</small>" : esc(advent ? "Advent calendar" : stg.label) + "<small>" + (advent ? "a door a day to Christmas · the promise to the Word made flesh" : ranked ? "same course for everyone · set rules · new one in " + fmtLeft(resetsIn(G.kind, new Date())) : "your own settings, any course") + (best ? " · your best " + best.total.toFixed(2) + " s" : "") + "</small>";
-  document.querySelector("#menu .card").classList.toggle("ranked", ranked);
-  document.querySelector("#menu .card").classList.toggle("advent", advent || col);
-  $("#door-label").textContent = col ? "Stage" : "Door";
-  if (col) {
-    const info = (G.menu.col || [])[G.colN - 1] || { title: "", ref: "", from: "", to: "", n: 0 };
-    $("#door-name").innerHTML = G.colN + " · " + esc(info.title) + `<small>${esc(info.ref)} · ${info.n} questions</small>`;
-    $("#go").disabled = false; $("#go").textContent = "Start";
-  } else if (advent) {
-    const info = (G.menu.advent || [])[G.door - 1] || { title: "" };
-    const opens = new Date(Date.UTC(adventSeason(new Date()), 11, G.door));
-    $("#door-name").innerHTML = (G.door > ADVENT_N ? "Christmas Day" : "Door " + G.door) + `<small>${stg.locked ? "opens " + G.door + " Dec" : esc(info.title) + " · " + info.n + " questions"}</small>`;
-    $("#go").disabled = !!stg.locked;
-    $("#go").textContent = stg.locked ? "Opens " + opens.getUTCDate() + " Dec" : "Start";
-  } else { $("#go").disabled = false; $("#go").textContent = "Start"; }
-  $("#scope-name").innerHTML = `${esc(sc.name)} <small>${R0.chapters ? sc.n : (sc.nNoChapter ?? sc.n)} questions</small>`;
-  $("#mode-name").innerHTML = R0.mode === "range" ? "Range <small>questions only: read the bay, spawn in the box, shoot</small>" : "Course <small>run the rooftops, shoot at each bay</small>";
-  $("#xmas-name").innerHTML = { off: "Off <small>the usual city: ads for the world, verses sprayed over them</small>", lights: "Lights <small>snow, lights, trees, bells</small>", music: "Lights + music <small>and a music box playing carols (M mutes)</small>" }[SEASON.mode];
-  $("#order-name").innerHTML = R0.order ? "On <small>one per bay: shoot all four plates in order</small>" : "Off <small>pick-one questions only</small>";
-  $("#chapters-name").innerHTML = R0.chapters ? "On <small>\"which chapter?\" questions included</small>" : "Off <small>no \"which chapter?\" guesses</small>";
-  $("#reload-name").textContent = rl.name;
-  $("#seed-name").textContent = "#" + stg.seed;
-  // The online board (board.js): who leads this stage, and whose ghost you race.
-  $("#ghost-row").classList.toggle("hidden", !ranked || R0.mode !== "course");
-  $("#ghost-name").innerHTML = G.ghostPick === "leader" ? "The leader <small>race whoever is top of today's board</small>" : "Yours <small>your own best run on this stage</small>";
-  if (ranked) BoardNet.leader(stg.key).then(b => {
-    if (!b || !b.top.length || curStage().key !== stg.key || $("#kind-name small .lead")) return;
-    const L = b.top[0], small = $("#kind-name small");
-    if (small) small.insertAdjacentHTML("beforeend", `<span class="lead"> · leader ${L.total.toFixed(2)} s ${esc(L.name)}${b.you ? " · you're " + ordinal(b.you.rank) + " of " + b.n : ""}</span>`);
-  });
+  $("#go").disabled = !!stg.locked;
+  $("#go").textContent = stg.locked ? "Opens " + stg.door + " Dec" : "Start";
+
+  if (page === "home") for (const k of ["daily", "weekly"]) {
+    const s = stageFor(k, now, 0), b = bestTxt(s.key);
+    $("#t-" + k).textContent = "same course for everyone · new in " + fmtLeft(resetsIn(k, now)) + (b ? " · your best " + b : "");
+  }
+  if (page === "campaigns") {
+    let cd = 0; for (let n = 1; n <= COL_N; n++) if (bestTxt(colKey(n))) cd++;
+    let ad = 0; for (let d = 1; d <= ADVENT_N + 1; d++) if (bestTxt(adventKey(d, now))) ad++;
+    $("#t-col").textContent = cd + " / " + COL_N + " stages run";
+    $("#t-adv").textContent = ad + " / " + (ADVENT_N + 1) + " doors run · " + Math.min(ADVENT_N + 1, adventToday(now)) + " open";
+  }
+  if (page === "ranked") {
+    const b = bestTxt(stg.key);
+    $("#rk-title").textContent = stg.label;
+    $("#rk-sub").textContent = "The same course for everyone, set rules. A new one in " + fmtLeft(resetsIn(G.kind, now)) + "." + (b ? " Your best " + b + "." : "");
+    $("#rk-lead").textContent = "";
+    $("#rk-rules").innerHTML = `<small>${esc(sc.name)} · ${R0.mode === "range" ? "range" : "course"} · ${esc(rl.name)} · order Qs ${R0.order ? "on" : "off"} · chapter Qs ${R0.chapters ? "on" : "off"} · course #${stg.seed}</small>`;
+    $("#ghost-row").classList.toggle("hidden", R0.mode !== "course");
+    $("#ghost-name").innerHTML = G.ghostPick === "leader" ? "The leader <small>race whoever is top of the board</small>" : "Yours <small>your own best run on this stage</small>";
+    BoardNet.leader(stg.key).then(bd => {
+      if (!bd || !bd.top.length || G.page !== "ranked" || curStage().key !== stg.key) return;
+      const L = bd.top[0];
+      $("#rk-lead").textContent = `Leader ${L.total.toFixed(2)} s ${L.name}${bd.you ? " · you're " + ordinal(bd.you.rank) + " of " + bd.n : " · " + bd.n + (bd.n === 1 ? " runner" : " runners")}`;
+    });
+  }
+  if (page === "free") {
+    $("#scope-name").innerHTML = `${esc(sc.name)} <small>${R0.chapters ? sc.n : (sc.nNoChapter ?? sc.n)} questions</small>`;
+    $("#mode-name").innerHTML = R0.mode === "range" ? "Range <small>questions only: read the bay, spawn in the box, shoot</small>" : "Course <small>run the rooftops, shoot at each bay</small>";
+    $("#order-name").innerHTML = R0.order ? "On <small>one per bay: shoot all four plates in order</small>" : "Off <small>pick-one questions only</small>";
+    $("#chapters-name").innerHTML = R0.chapters ? "On <small>\"which chapter?\" questions included</small>" : "Off <small>no \"which chapter?\" guesses</small>";
+    $("#reload-name").textContent = rl.name;
+    $("#seed-name").textContent = "#" + stg.seed;
+  }
+  if (page === "colossians") drawRoad();
+  if (page === "advent") {
+    drawDoors(now);
+    $("#xmas-name").innerHTML = G.xmasPref === "lights" ? "Lights <small>snow, lights, trees, bells</small>" : "Lights + music <small>and a music box playing carols (M mutes)</small>";
+  }
   try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed, ghostPick: G.ghostPick, door: G.door, colN: G.colN })); } catch (e) { /* private window */ }
 }
-for (const b of document.querySelectorAll("[data-door]")) b.onclick = () => { if (G.kind === "colossians") { G.colN = 1 + (G.colN - 1 + +b.dataset.door + COL_N) % COL_N; drawMenu(); return; } G.door = 1 + (G.door - 1 + +b.dataset.door + ADVENT_N + 1) % (ADVENT_N + 1); drawMenu(); };
+// The Letter Road: 15 stops snaking Rome -> Colossae, three rows of five.
+function drawRoad() {
+  const P = n => { const r = Math.floor((n - 1) / 5), c = (n - 1) % 5; return { x: 100 + (r % 2 ? 4 - c : c) * 200, y: 46 + r * 104 }; };
+  let d = "M 30 46 L 900 46 A 52 52 0 0 1 900 150 L 100 150 A 52 52 0 0 0 100 254 L 970 254";
+  let g = "";
+  for (let n = 1; n <= COL_N; n++) {
+    const p = P(n), info = (G.menu.col || [])[n - 1] || { title: COL_TITLES[n - 1], ref: "" }, done = !!bestTxt(colKey(n));
+    g += `<g class="stop${done ? " done" : ""}${n === G.colN ? " sel" : ""}" data-n="${n}"><title>${esc(info.title)}</title><circle cx="${p.x}" cy="${p.y}" r="22"/><text x="${p.x}" y="${p.y + 7}">${n}</text></g>`;
+  }
+  $("#road").innerHTML = `<svg viewBox="0 0 1000 300"><path class="road" d="${d}"/><path class="mid" d="${d}"/>
+    <text class="place" x="30" y="20">ROME</text><text class="place end" x="970" y="292">COLOSSAE</text>${g}</svg>`;
+  for (const s of document.querySelectorAll("#road .stop")) s.onclick = () => { G.colN = +s.dataset.n; drawMenu(); };
+  const info = (G.menu.col || [])[G.colN - 1] || { title: COL_TITLES[G.colN - 1], ref: "", n: 0 }, b = bestTxt(colKey(G.colN));
+  $("#col-sel").innerHTML = `<b>${G.colN} · ${esc(info.title)}</b><small>${esc(info.ref)}${info.n ? " · " + info.n + " questions" : ""}${b ? " · your best " + b : ""}</small>`;
+}
+function drawDoors(now) {
+  const today = adventToday(now);
+  const door = d => {
+    const open = adventOpen(d, now), b = bestTxt(adventKey(d, now)), xm = d > ADVENT_N;
+    return `<button class="door${open ? " open" : ""}${b ? " done" : ""}${d === G.door ? " sel" : ""}${d === today && open ? " today" : ""}${xm ? " xmas" : ""}" data-d="${d}">
+      <b>${xm ? "25 · Christmas Day" : d}</b><small>${!open ? "opens " + d + " Dec" : b ? b : xm ? "the whole story" : ""}</small></button>`;
+  };
+  $("#doors").innerHTML = DOOR_ORDER.map(door).join("") + door(ADVENT_N + 1);
+  for (const el of document.querySelectorAll("#doors .door")) el.onclick = () => { G.door = +el.dataset.d; drawMenu(); };
+  const info = (G.menu.advent || [])[G.door - 1] || { title: "", n: 0 }, b = bestTxt(adventKey(G.door, now)), open = adventOpen(G.door, now);
+  $("#adv-sel").innerHTML = `<b>${G.door > ADVENT_N ? "Christmas Day" : "Door " + G.door}${open && info.title ? " · " + esc(info.title) : ""}</b><small>${open ? info.n + " questions" + (b ? " · your best " + b : "") : "opens " + G.door + " December"}</small>`;
+}
 for (const b of document.querySelectorAll("[data-ghost]")) b.onclick = () => { G.ghostPick = G.ghostPick === "leader" ? "mine" : "leader"; drawMenu(); };
 function toFree() { if (G.kind === "free") return; const s = curStage(); Object.assign(G, s.rules, { seed: s.seed, kind: "free" }); }
-for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { G.kind = KINDS[(KINDS.indexOf(G.kind) + +b.dataset.kind + KINDS.length) % KINDS.length]; drawMenu(); };
-// Christmas (xmas.js): looks and sounds only, so it never makes a run unranked.
+// Christmas (xmas.js): looks and sounds only, on the advent doors.
 for (const b of document.querySelectorAll("[data-xmas]")) b.onclick = () => {
-  SEASON.mode = XMAS_MODES[(XMAS_MODES.indexOf(SEASON.mode) + +b.dataset.xmas + 3) % 3];
-  try { localStorage.setItem("hitfactor.xmas", SEASON.mode); } catch (e) { /* private window */ }
+  G.xmasPref = G.xmasPref === "lights" ? "music" : "lights";
+  try { localStorage.setItem("hitfactor.xmas", G.xmasPref); } catch (e) { /* private window */ }
   audioInit();
   drawMenu();
 };
@@ -128,9 +182,10 @@ for (const b of document.querySelectorAll("[data-pick]")) b.onclick = () => {
   drawMenu();
 };
 $("#reroll").onclick = () => { toFree(); G.seed = newSeed(); drawMenu(); };
-$("#go").onclick = () => { if (!curStage().locked) start(true); };
+$("#go").onclick = () => { if ((G.page || "home") in PAGE_KIND && !curStage().locked) start(true); };
 $("#again").onclick = () => start(false);
 $("#next").onclick = () => {
+  if (G.kind === "tutorial") { stop(); show("#menu"); goPage("daily"); return; }
   if (G.kind === "colossians") { if (G.colN >= COL_N) { stop(); show("#menu"); drawMenu(); return; } G.colN++; start(true); return; }
   if (G.kind === "advent") { G.door = Math.min(ADVENT_N + 1, G.door + 1); if (curStage().locked) { stop(); show("#menu"); drawMenu(); return; } start(true); return; }
   toFree(); G.seed = newSeed(); start(true);
@@ -151,9 +206,12 @@ async function start(fresh) {
     G.run = { stage: stg, rules: r, key: keyOf(stg, r), seed: stg.seed };
   }
   const RUN = G.run, RR = RUN.rules;
+  SEASON.mode = RUN.stage.kind === "advent" ? G.xmasPref : "off";
+  G.tutorial = TUT_Q || RUN.stage.kind === "tutorial"; document.body.classList.toggle("tutorial", G.tutorial);
+  G.coach = RUN.stage.kind === "tutorial" ? { w: 0, seen: new Set() } : null;   // Christmas comes with the advent doors only
   if (!G.content || G.contentKey !== RUN.key) {
     const AC = RUN.stage.course;   // an advent door: its own questions and its scripted course
-    G.content = RUN.stage.kind === "colossians" ? await api.get(`/stage?col=${RUN.stage.door}`) : AC ? await api.get(`/stage?advent=${RUN.stage.door}`) : await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
+    G.content = RUN.stage.kind === "tutorial" ? await api.get("/stage?tutorial=1") : RUN.stage.kind === "colossians" ? await api.get(`/stage?col=${RUN.stage.door}`) : AC ? await api.get(`/stage?advent=${RUN.stage.door}`) : await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
     G.contentKey = RUN.key;
     G.course = AC ? generateCourse(AC.seed, AC.bays || G.content.bays.length, AC.opts) : generateCourse(RUN.seed);
     assignBayGuns(G.course, RUN.seed);   // createStage does the same; the tables need it first
@@ -184,6 +242,7 @@ async function start(fresh) {
   G.playing = true; G.paused = false; G.acc = 0; G.pacc = 0; G.lastCount = 4; G.runStart = G.now; G.prevPos = null;
   show(null);
   drawBays();
+  if (G.coach) hint("Tutorial. WASD to move, mouse to look, follow the red arrows. Shift sprints.", 6);
   lock();
 }
 // Range mode: stand in the current bay's box facing the steel.
@@ -244,7 +303,7 @@ addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
   if (["Space", "Backspace", "Tab"].includes(e.code) || (G.playing && (e.ctrlKey || e.metaKey))) e.preventDefault();
   if (e.code === "Escape" && G.playing && document.pointerLockElement) { document.exitPointerLock(); return; }
-  if (!G.playing) { if (e.code === "Enter" && !$("#menu").classList.contains("hidden")) start(true); return; }
+  if (!G.playing) { if (e.code === "Enter" && !$("#menu").classList.contains("hidden") && G.page in PAGE_KIND && !curStage().locked) start(true); return; }
   if (e.repeat) return;
   G.keys.add(e.code);
   if (e.code === "ShiftLeft" || e.code === "ShiftRight") {   // sprint is a toggle (user 2026-12-01)
@@ -730,7 +789,7 @@ function frame(ts) {
     while (G.acc >= CFG.TICK) {                          // the world: searchlights, drones, sentries + mechs + bolts, the clock
       G.acc -= CFG.TICK;
       const frozen = (!G.st.running && !G.st.done) || G.st.briefing;
-      if (!frozen) { stageWatch(G.st, G.pl, CFG.TICK); dronesTick(G.st, G.pl, CFG.TICK); enemiesTick(G.st, G.pl, CFG.TICK); }
+      if (!frozen) { stageWatch(G.st, G.pl, CFG.TICK); dronesTick(G.st, G.pl, CFG.TICK); enemiesTick(G.st, G.pl, CFG.TICK); coachTick(); }
       stageTick(G.st, CFG.TICK);
       if (G.st.running && G.st.mode === "course") ghostRecord(G.ghostRec, G.st.t, G.pl.pos, G.pl.yaw, poseOf(G.pl));
     }
@@ -825,6 +884,18 @@ function deathStart(e) {
   document.body.classList.add("dead");
   if (mech) document.body.classList.add("deadmech");
 }
+// The tutorial's coach (tutorial.js COACH): as you reach the first route point of a new kind of piece, its line.
+function coachTick() {
+  const C = G.coach, W = G.course.waypoints, p = G.pl.pos;
+  if (!C) return;
+  for (let i = C.w + 1; i < Math.min(W.length, C.w + 14); i++) {
+    if (Math.hypot(W[i].x - p.x, W[i].z - p.z) > 7) continue;
+    C.w = i;
+    const k = W[i].seg, line = COACH[k];
+    if (line && !C.seen.has(k)) { C.seen.add(k); hint(line, 6); }
+    break;
+  }
+}
 function deathEnd() {
   G.dying = null;
   document.body.classList.remove("dead", "deadmech"); void document.body.offsetWidth;
@@ -881,7 +952,7 @@ async function results() {
     pb = r.best ? (r.prev ? ` · <b class="pb">New best</b> (was ${r.prev.total.toFixed(2)})` : ` · <b class="pb">First run on it</b>: your ghost races you next time`) : ` · best ${r.prev.total.toFixed(2)} (+${(total - r.prev.total).toFixed(2)})`;
   }
   $("#res-total").textContent = total.toFixed(2) + " s";
-  $("#next").textContent = G.kind === "colossians" ? (G.colN >= COL_N ? "Menu" : "Next stage") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
+  $("#next").textContent = G.kind === "tutorial" ? "Try the daily" : G.kind === "colossians" ? (G.colN >= COL_N ? "Menu" : "Next stage") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
   $("#next").disabled = G.kind === "advent" && G.door <= ADVENT_N && stageFor("advent", new Date(), 0, G.door + 1).locked;
   boardAfterRun(st.done && !BOT && RUN.stage.key && RUN.key === RUN.stage.key && st.mode === "course" ? { total, t: st.t, pen: st.penalties, ghost: G.ghostRec.s.slice() } : null);
   $("#res-split").innerHTML = esc(RUN.stage.label) + " · " + (st.mode === "range" ? "Range · " : "") + `${st.t.toFixed(2)} s on the clock + ${st.penalties} s penalties · ${st.log.reduce((n, e) => n + e.wrong.length, 0)} no-shoots · ${st.falls} falls` + pb;

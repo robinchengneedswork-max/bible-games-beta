@@ -54,6 +54,7 @@ function stageFor(kind, date, freeSeed, door = 1) {
     const n = Math.max(1, Math.min(COL_N, door | 0 || 1)), A = colCourse(n);
     return { kind, key: colKey(n), door: n, seed: A.seed, course: A, label: "Colossians " + n + ": " + (typeof COL_TITLES !== "undefined" && COL_TITLES[n - 1] || "passage " + n), rules: COL_RULES, locked: false };
   }
+  if (kind === "tutorial") return { kind, key: null, seed: TUT_COURSE.seed, course: TUT_COURSE, label: "Tutorial", rules: TUT_RULES, locked: false };
   if (kind === "daily") {
     const k = dayKey(date);
     return { kind, key: "daily:" + k, seed: seedOf("daily:" + k), label: "Daily · " + (+k.slice(8)) + " " + MONTHS[+k.slice(5, 7) - 1], rules: RANKED };

@@ -43,7 +43,7 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
   const boxes = [], waypoints = [], positions = [], marks = [], fields = [], rigs = [], ladders = [], gates = [], bridges = [], sentries = [], mechs = [], halls = [], choices = [], checkpoints = [], shells = [], nests = [], barriers = [];
   // Checkpoints (user 2026-12-06: "visible checkpoints we can ... run through to activate"): a hologram frame at the start of
   // every piece (and past a hall's doors); a shot puts you back at the last one you ran through (enemies.js shotDown).
-  const cp = (w = 7) => checkpoints.push({ x: cx, y, z: z + 1.2, w, d: { x: 0, z: 1 } });
+  const cp = (w = 7) => checkpoints.push({ x: cx, y, z: z + 1.2, w, d: { x: 0, z: 1 }, seg });   // seg: the piece it starts (the tutorial coach)
   // A painted mark on a face: centre, face normal n, the direction its chevrons point (u), size along
   // u (w) and across (h), chevrons along/across (nu, nv). style: "chev" | "stripe" | "line".
   const mark = (c, n, u, w, h, nu, nv, style = "chev") => marks.push({ c, n, u, w, h, nu, nv, style });

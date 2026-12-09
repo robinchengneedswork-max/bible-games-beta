@@ -175,10 +175,55 @@ h2 { font: 44px/1 var(--heavy); margin: 0 0 6px; }
 #board a { color: inherit; }
 #kind-name .lead { display: inline; }
 
-/* the advent calendar on the menu */
-#door-row { display: none; }
-.card.advent #door-row { display: grid; }
-.card.advent .pick.rule, .card.advent .pick.seed { display: none; }
+/* the menu (user 2026-12-08): pages of buttons - home tiles, free run dials, the road, the doors */
+#menu .mpage { display: none; }
+#menu .mpage.on { display: block; }
+#go.hidden { display: none; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0 14px; }
+.card .tile { text-align: left; padding: 16px 18px; border: 3px solid var(--ink); background: #fff; cursor: pointer; transition: transform .08s, box-shadow .08s; min-height: 96px; }
+.card .tile:hover { transform: translate(-3px, -3px); box-shadow: 6px 6px 0 var(--red); }
+.card .tile.wide { grid-column: 1 / -1; min-height: 0; border-style: dashed; }
+.tile.wide b { font-size: 22px; }
+.tile b { display: block; font: 30px/1 var(--heavy); text-transform: uppercase; }
+.tile small { display: block; font: 13px var(--mono); color: var(--dim); margin-top: 8px; }
+.tile i { display: block; font: 12px var(--mono); font-style: normal; color: var(--red); margin-top: 8px; }
+.card .tile.road-tile { position: relative; padding-bottom: 38px; }
+.tile.road-tile::after { content: ""; position: absolute; left: 0; right: 0; bottom: 10px; height: 14px; background: #d8d2c4; }
+.tile.road-tile::before { content: ""; position: absolute; left: 0; right: 0; bottom: 16px; height: 2px; z-index: 1; background: repeating-linear-gradient(90deg, #fff 0 12px, transparent 12px 24px); }
+.tile.door-tile { background: repeating-linear-gradient(90deg, transparent 0 46px, #f1d7d5 46px 48px), repeating-linear-gradient(0deg, transparent 0 46px, #f1d7d5 46px 48px), #fff; }
+.card .back { border: 0 !important; padding: 0 !important; font: 13px var(--mono); color: var(--dim); margin-bottom: 10px; cursor: pointer; }
+.card .back:hover { color: var(--red); }
+.rk-lead { font: 700 16px var(--mono); color: var(--red); min-height: 1.2em; margin: 4px 0 10px; }
+.rk-rules small { font: 12px var(--mono); color: var(--dim); }
+.sel { border-left: 5px solid var(--red); background: #f6f6f6; padding: 9px 12px; margin: 10px 0 0; }
+.sel b { display: block; font-size: 18px; }
+.sel small { font: 12px var(--mono); color: var(--dim); }
+/* The Letter Road */
+#road svg { width: 100%; display: block; }
+#road .road { fill: none; stroke: #d8d2c4; stroke-width: 30; stroke-linecap: round; }
+#road .mid { fill: none; stroke: #fff; stroke-width: 2; stroke-dasharray: 12 12; }
+#road .place { font: 700 18px var(--mono); fill: var(--dim); letter-spacing: 3px; }
+#road .place.end { text-anchor: end; }
+#road .stop { cursor: pointer; }
+#road .stop circle { fill: #fff; stroke: var(--ink); stroke-width: 4; }
+#road .stop text { font: 22px var(--heavy); text-anchor: middle; fill: var(--ink); pointer-events: none; }
+#road .stop.done circle { fill: var(--ink); } #road .stop.done text { fill: #fff; }
+#road .stop:hover circle { stroke: var(--red); }
+#road .stop.sel circle { fill: var(--red); stroke: var(--red); r: 27; } #road .stop.sel text { fill: #fff; }
+/* The Advent calendar */
+#doors { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
+.card .door { height: 64px; padding: 4px; border: 2px solid #bbb; background: #eee; color: #999; cursor: pointer; text-align: center; position: relative; }
+.door b { display: block; font: 24px/1 var(--heavy); }
+.door small { display: block; font: 10px var(--mono); margin-top: 4px; }
+.card .door.open { background: #fff; border-color: var(--red); color: var(--red); }
+.card .door.done { background: var(--red); color: #fff; }
+.card .door.today { box-shadow: 0 0 0 3px #f2c14e; }
+.card .door.sel { outline: 3px solid var(--ink); outline-offset: 2px; }
+.card .door.xmas { grid-column: 1 / -1; height: 56px; }
+.card .door.xmas b { font-size: 22px; }
+details.keys summary { cursor: pointer; font: 12px var(--mono); text-transform: uppercase; letter-spacing: 1px; color: var(--dim); padding: 8px 0; }
+p.esv { font-size: 11px; color: var(--dim); margin-top: 10px; }
+@media (max-width: 640px) { .tiles { grid-template-columns: 1fr; } #doors { grid-template-columns: repeat(4, 1fr); } }
 #go:disabled { background: #999 !important; cursor: default; }
 #next:disabled { opacity: .5; cursor: default; }
 
