@@ -344,6 +344,8 @@ function buildScene(course) {
   const s = new THREE.Scene();
   s.background = new THREE.Color(COL.bg);
   s.fog = new THREE.Fog(COL.bg, 40, 260);
+  R.under = null;
+  if (typeof document !== "undefined") document.body.classList.toggle("under", course.under != null && course.under < 0.75);
   s.add(new THREE.HemisphereLight(0xffffff, 0xbdbdbd, 0.85));
   const sun = new THREE.DirectionalLight(0xffffff, 0.55);
   sun.castShadow = true;
@@ -355,6 +357,7 @@ function buildScene(course) {
   const edgeMat = new THREE.LineBasicMaterial({ color: COL.edge });
   const colours = { plat: COL.white, range: 0xeeeeee, wall: 0xffffff, bar: 0xffffff, block: 0xffffff, berm: COL.grey, table: COL.dark, runwall: 0xdcdcdc, post: 0x4a4a4a, container: 0x9a9a9a, beam: 0x3a3a3a, pit: 0xe4e4e4, ladder: 0x2e2e2e, rig: 0x4a4a4a, gatewall: 0x8c8c8c, cable: 0x2a2a2a, barricade: 0xcdcdcd, divider: 0xdcdcdc,
     hallwall: 0xd4d4d4, ceiling: 0xbcbcbc, pipe: 0x5e5e5e, crate: 0xb4b4b4, duct: 0x9c9c9c, shelf: 0x464646, lowwall: 0xdcdcdc, catwalk: 0x5a5a5a, stairs: 0x6a6a6a, parapet: 0xcfcfcf };   // indoors + the mech arena (2026-12-05)
+  if (course.under != null) underMood(s, course, colours, edgeMat);   // Colossians: the underlevels (dark, grimy, lit by lamps)
   buildCity(s, course, edgeMat);
   // The course's boxes, merged: one mesh per colour (x casts-a-shadow), all their edges in one line set.
   const groups = new Map(), edges = [];
@@ -549,12 +552,76 @@ function windowBox(sx, sy, sz) {
   for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) { const i = f * 4 + v; uv.setXY(i, uv.getX(i) * dims[f][0] / 6.4, uv.getY(i) * dims[f][1] / 7.2); }
   return g;
 }
+// ---------------------------------------------------------------------- the underlevels
+// Colossians (user 2026-12-08): "climbing from darkness to light ... from dark underlevels of the city up to the top ...
+// dimly lit places with lots of tall buildings all around and also grungy". course.under: 0 = the bottom, 1 = the top.
+// Dark fog close in, a dim cold sky light, a weak shaft from straight above, grimy course colours; lamps (addLamps) and
+// lit windows do the rest. The steel, the marks and the red stay as they are: the game has to read.
+const lerpHex = (a, b, t) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+function underMood(s, course, colours, edgeMat) {
+  const k = course.under, e = Math.pow(k, 1.4);
+  const sky = lerpHex(0x0c0e12, COL.bg, e);
+  s.background = new THREE.Color(sky);
+  s.fog = new THREE.Fog(sky, 6 + 34 * k, 70 + 190 * e);
+  for (const L of s.children) {
+    if (L.isHemisphereLight) { L.color.set(lerpHex(0x6d7a8a, 0xffffff, e)); L.groundColor.set(lerpHex(0x2a2620, 0xbdbdbd, e)); L.intensity = 0.42 + 0.43 * e; }
+    if (L.isDirectionalLight) { L.color.set(lerpHex(0xbfd0e0, 0xffffff, e)); L.intensity = 0.25 + 0.3 * e; }
+  }
+  const grime = 0.5 * (1 - k);
+  for (const key in colours) colours[key] = lerpHex(colours[key], 0x5d5951, grime);
+  edgeMat.color.set(lerpHex(0x1e1e1e, COL.edge, e));
+  R.under = k;
+}
+// Facades down there: dark, stained, a few windows lit warm (the emissive map lights only those).
+function grimTexture(glow) {
+  // 8 x 8 window tiles (16 x 16 windows) in one 1024 canvas, repeat 1/8: the same scale as windowTexture, but a
+  // building no longer repeats one 2 x 2 pattern. Same seed for both maps, so the glow lines up with the lit panes.
+  const key = glow ? "grimGlow" : "grimTex";
+  if (R[key]) return R[key];
+  const N = 16, P = 64, c = document.createElement("canvas"); c.width = c.height = N * P;
+  const x = c.getContext("2d"), rnd = mulberry(77);
+  x.fillStyle = glow ? "#000" : "#3b3d40"; x.fillRect(0, 0, N * P, N * P);
+  const streaks = [];
+  for (let i = 0; i < 26 * 64; i++) streaks.push([rnd() * N * P, rnd() * N * P, 3 + rnd() * 10, 40 + rnd() * 88, 0.15 + rnd() * 0.25]);
+  if (!glow) for (const [sx, sy, w, h, a] of streaks) { x.fillStyle = "rgba(20,18,14," + a + ")"; x.fillRect(sx, sy, w, h); }   // streaks
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const lit = rnd() < 0.16, col = ["#e0952f", "#c98a45", "#b9a77a", "#d07a2a"][Math.floor(rnd() * 4)], dark = 22 + Math.floor(rnd() * 14);   // sodium, tungsten, a tired fluorescent
+    x.fillStyle = glow ? (lit ? col : "#000") : (lit ? col : "rgb(" + dark + "," + (dark + 2) + "," + (dark + 5) + ")");
+    x.fillRect(i * P + 9, j * P + 12, 46, 36);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(2 / N, 2 / N);
+  return (R[key] = t);
+}
+// Sodium lamps on the decks: a post, a glowing head, a soft halo; real lights on a few (spread along the course).
+function addLamps(s, lamps) {
+  const post = new THREE.MeshLambertMaterial({ color: 0x222222 }), head = new THREE.MeshBasicMaterial({ color: 0xffc070 });
+  const halo = new THREE.SpriteMaterial({ map: haloTexture(), color: 0xffa040, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 });
+  const gp = new THREE.BoxGeometry(0.12, 1, 0.12), gh = new THREE.BoxGeometry(0.5, 0.14, 0.5);
+  const every = Math.max(1, Math.ceil(lamps.length / 8));
+  lamps.forEach((d, i) => {
+    const x = (d.min[0] + d.max[0]) / 2, z = (d.min[2] + d.max[2]) / 2, y0 = d.min[1], y1 = d.max[1];
+    const p = new THREE.Mesh(gp, post); p.scale.y = y1 - y0; p.position.set(x, (y0 + y1) / 2, z); s.add(p);
+    const h = new THREE.Mesh(gh, head); h.position.set(x, y1, z); s.add(h);
+    const sp = new THREE.Sprite(halo); sp.scale.set(3.2, 3.2, 1); sp.position.set(x, y1 - 0.1, z); s.add(sp);
+    if (i % every === 0) { const L = new THREE.PointLight(0xffa64d, 1.2, 22, 1.6); L.position.set(x, y1 - 0.3, z); s.add(L); }
+  });
+}
+function haloTexture() {
+  if (R.haloTex) return R.haloTex;
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const x = c.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.3, "rgba(255,255,255,.35)"); g.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  return (R.haloTex = new THREE.CanvasTexture(c));
+}
 function buildCity(s, course, edgeMat) {
-  const win = new THREE.MeshLambertMaterial({ map: windowTexture() }), roofM = new THREE.MeshLambertMaterial({ color: 0xececec });
-  const red = new THREE.MeshBasicMaterial({ color: COL.red }), farEdge = new THREE.LineBasicMaterial({ color: 0xc8c8c8 });
+  const U = course.under != null, k = U ? course.under : 1;
+  const win = new THREE.MeshLambertMaterial({ map: U ? grimTexture() : windowTexture(), emissive: U ? 0xffffff : 0x000000, emissiveMap: U ? grimTexture(true) : null, emissiveIntensity: U ? 0.9 - 0.5 * k : 0 }), roofM = new THREE.MeshLambertMaterial({ color: U ? 0x3a3936 : 0xececec });
+  const red = new THREE.MeshBasicMaterial({ color: COL.red }), farEdge = new THREE.LineBasicMaterial({ color: U ? 0x2b2b2b : 0xc8c8c8 });
   // Every building goes into ONE merged mesh (sides with windows, roofs plain) and two line sets, so
   // the whole skyline is a handful of draw calls instead of hundreds.
-  const acc = { pos: [], nor: [], uv: [], side: [], cap: [], lines: [], near: [] };
+  const acc = { pos: [], nor: [], uv: [], side: [], cap: [], lines: [], near: [] }, lamps = [];
   const block = (min, max, opts = {}) => {
     const sx = max[0] - min[0], sy = max[1] - min[1], sz = max[2] - min[2];
     const g = windowBox(sx, sy, sz), m = { position: { x: (min[0] + max[0]) / 2, y: (min[1] + max[1]) / 2, z: (min[2] + max[2]) / 2 } };
@@ -576,6 +643,8 @@ function buildCity(s, course, edgeMat) {
   };
   for (const d of course.deco || []) {
     if (d.type === "body") block(d.min, d.max, { edge: edgeMat });
+    if (d.type === "span") block(d.min, d.max);
+    if (d.type === "lamp") lamps.push(d);
     if (d.type === "tower") {
       block(d.min, d.max, d);
       if (d.bill) s.add(billboard(xmasBill(d.bill)));
@@ -583,8 +652,10 @@ function buildCity(s, course, edgeMat) {
     if (d.type === "street") {
       const g = new THREE.Mesh(new THREE.PlaneGeometry(d.max[0] - d.min[0], d.max[2] - d.min[2]), new THREE.MeshLambertMaterial({ color: 0xdedede }));
       g.rotation.x = -Math.PI / 2; g.position.set((d.min[0] + d.max[0]) / 2, d.y, (d.min[2] + d.max[2]) / 2); s.add(g);
+      if (U) g.material.color.set(0x141416);
     }
   }
+  if (lamps.length) addLamps(s, lamps);
   // Wall-run walls: the near face of a tall tower.
   for (const b of course.boxes) if (b.vis) { block(b.vis.min, b.vis.max, { edge: edgeMat, neon: b.vis.neon }); if (b.vis.tag) s.add(wallTag(b.vis.tag)); }
   {

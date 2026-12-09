@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hit Factor</title>
 <link rel="stylesheet" href="style.css">
-<meta name="hit-factor-build" content="2026-12-09 00:44">
+<meta name="hit-factor-build" content="2026-12-09 09:58">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -50,7 +50,7 @@
         <button class="tile" data-go="daily"><b>Daily</b><small id="t-daily"></small></button>
         <button class="tile" data-go="weekly"><b>Weekly</b><small id="t-weekly"></small></button>
         <button class="tile" data-go="free"><b>Free run</b><small>any course, your own rules</small></button>
-        <button class="tile" data-go="campaigns"><b>Campaigns</b><small>The Letter Road · Advent calendar</small></button>
+        <button class="tile" data-go="campaigns"><b>Campaigns</b><small>Colossians · Advent calendar</small></button>
         <button class="tile wide" data-go="tutorial"><b>Tutorial</b><small>new here? one short run: every move, the pistol, the drills, a gate, a hall and a mech</small></button>
       </div>
       <div class="pick motion"><label>Camera motion</label><input type="range" class="camk" id="camk-menu" min="0" max="2" step="0.1"><div class="camk-val"></div></div>
@@ -79,15 +79,15 @@
       <h2>Campaigns</h2>
       <p class="tag">Fixed stages, the same for everyone, each with its own board.</p>
       <div class="tiles two">
-        <button class="tile road-tile" data-go="colossians"><b>The Letter Road</b><small>Colossians, passage by passage: carry Paul's letter from Rome to Colossae. 15 stages.</small><i id="t-col"></i></button>
+        <button class="tile climb-tile" data-go="colossians"><b>Colossians</b><small>From darkness to light: the letter passage by passage, climbing from the city's underlevels to the top.</small><i id="t-col"></i></button>
         <button class="tile door-tile" data-go="advent"><b>Advent calendar</b><small>A door a day to Christmas: the promise, the prophets, the line, the birth, the Word made flesh.</small><i id="t-adv"></i></button>
       </div>
     </div>
     <div class="mpage" data-page="colossians">
       <button class="back" data-go="campaigns">◀ Campaigns</button>
-      <h2>The Letter Road</h2>
-      <p class="tag">You are Tychicus (Col 4:7-9). Each stop is a passage: every question once, its verses at the gates.</p>
-      <div id="road"></div>
+      <h2>Colossians</h2>
+      <p class="tag">“He has delivered us from the domain of darkness and transferred us to the kingdom of his beloved Son” (Col 1:13). Each level is a passage, every question once: climb from the underlevels to the light.</p>
+      <div id="climb"></div>
       <div class="sel" id="col-sel"></div>
     </div>
     <div class="mpage" data-page="advent">

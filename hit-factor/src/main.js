@@ -49,11 +49,11 @@ function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
 
 // ------------------------------------------------------------------------------------- menu
 // (user 2026-12-08: buttons, not a wall of dials) Home = Daily / Weekly / Free / Campaigns; Free holds the
-// dials; Campaigns = The Letter Road (a road of 15 stops) and the Advent calendar (a wall of doors).
+// dials; Campaigns = Colossians (a climb of 15 levels, darkness to light) and the Advent calendar (a wall of doors).
 // Christmas looks only come with the advent doors (xmasPref: lights, or lights + music).
 async function loadMenu() {
   G.menu = await api.get("/menu");
-  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine", door: saved.door || 0, colN: Math.max(1, Math.min(COL_N, saved.colN || 1)) });
+  try { const saved = JSON.parse(localStorage.getItem("hitfactor.picks") || "{}"); Object.assign(G, { scope: saved.scope || G.scope, reloads: saved.reloads || G.reloads, mode: saved.mode || G.mode, chapters: !!saved.chapters, order: saved.order !== false, kind: saved.kind || "daily", seed: saved.seed || G.seed, ghostPick: saved.ghostPick === "leader" ? "leader" : "mine", door: saved.door || 0, colN: Math.max(1, Math.min(COL_OPEN, saved.colN || 1)) });
   // Advent: the saved door if it's open, else the newest one open today.
   if (!(G.door >= 1 && G.door <= ADVENT_N + 1 && adventOpen(G.door, new Date()))) G.door = adventToday(new Date()); } catch (e) { /* none */ }
   try { const k = parseFloat(localStorage.getItem("hitfactor.camk")); if (k >= 0 && k <= 2) G.camK = k; } catch (e) { /* none */ }
@@ -61,6 +61,7 @@ async function loadMenu() {
   SEASON.mode = "off";
   G.page = "home";
   { const h = /page=([a-z]+)/.exec(location.hash); if (h) { goPage(h[1]); return showCamK(); } }   // #page=advent opens a menu page (screenshots)
+  { const c = /col=(\d+)/.exec(location.hash); if (c) { G.kind = "colossians"; G.colN = +c[1]; showCamK(); return start(true); } }   // #col=1 (with ?bot): straight into a Colossians level (screenshots)
   showCamK();
   drawMenu();
 }
@@ -90,16 +91,16 @@ function drawMenu() {
   const R0 = rulesNow(), stg = curStage();
   const sc = G.menu.scopes.find(s => s.key === R0.scope) || G.menu.scopes[0], rl = G.menu.reloadSets.find(s => s.key === R0.reloads) || G.menu.reloadSets[0];
   $("#go").disabled = !!stg.locked;
-  $("#go").textContent = stg.locked ? "Opens " + stg.door + " Dec" : "Start";
+  $("#go").textContent = !stg.locked ? "Start" : G.kind === "colossians" ? "Coming soon" : "Opens " + stg.door + " Dec";
 
   if (page === "home") for (const k of ["daily", "weekly"]) {
     const s = stageFor(k, now, 0), b = bestTxt(s.key);
     $("#t-" + k).textContent = "same course for everyone · new in " + fmtLeft(resetsIn(k, now)) + (b ? " · your best " + b : "");
   }
   if (page === "campaigns") {
-    let cd = 0; for (let n = 1; n <= COL_N; n++) if (bestTxt(colKey(n))) cd++;
+    let cd = 0; for (let n = 1; n <= COL_OPEN; n++) if (bestTxt(colKey(n))) cd++;
     let ad = 0; for (let d = 1; d <= ADVENT_N + 1; d++) if (bestTxt(adventKey(d, now))) ad++;
-    $("#t-col").textContent = cd + " / " + COL_N + " stages run";
+    $("#t-col").textContent = cd + " / " + COL_OPEN + " levels run · chapters 1-2 open, 3-4 coming";
     $("#t-adv").textContent = ad + " / " + (ADVENT_N + 1) + " doors run · " + Math.min(ADVENT_N + 1, adventToday(now)) + " open";
   }
   if (page === "ranked") {
@@ -124,27 +125,34 @@ function drawMenu() {
     $("#reload-name").textContent = rl.name;
     $("#seed-name").textContent = "#" + stg.seed;
   }
-  if (page === "colossians") drawRoad();
+  if (page === "colossians") drawClimb();
   if (page === "advent") {
     drawDoors(now);
     $("#xmas-name").innerHTML = G.xmasPref === "lights" ? "Lights <small>snow, lights, trees, bells</small>" : "Lights + music <small>and a music box playing carols (M mutes)</small>";
   }
   try { localStorage.setItem("hitfactor.picks", JSON.stringify({ scope: G.scope, reloads: G.reloads, mode: G.mode, chapters: G.chapters, order: G.order, kind: G.kind, seed: G.seed, ghostPick: G.ghostPick, door: G.door, colN: G.colN })); } catch (e) { /* private window */ }
 }
-// The Letter Road: 15 stops snaking Rome -> Colossae, three rows of five.
-function drawRoad() {
-  const P = n => { const r = Math.floor((n - 1) / 5), c = (n - 1) % 5; return { x: 100 + (r % 2 ? 4 - c : c) * 200, y: 46 + r * 104 }; };
-  let d = "M 30 46 L 900 46 A 52 52 0 0 1 900 150 L 100 150 A 52 52 0 0 0 100 254 L 970 254";
-  let g = "";
+// Colossians: the climb. Level 1 at the bottom (the underlevels), 15 at the top (the light); three a floor, the path
+// zigzagging up. The backdrop runs dark to light; levels not out yet are dashed.
+function drawClimb() {
+  const W = 1000, H = 560, rows = 5, rowH = H / rows;
+  const P = n => { const r = Math.floor((n - 1) / 3), c = (n - 1) % 3, cc = r % 2 ? 2 - c : c; return { x: 60 + cc * 310, y: H - (r + 0.5) * rowH }; };
+  let path = "", g = "";
+  for (let n = 1; n <= COL_N; n++) { const p = P(n); path += (n === 1 ? "M " : " L ") + (p.x + 125) + " " + p.y; }
   for (let n = 1; n <= COL_N; n++) {
-    const p = P(n), info = (G.menu.col || [])[n - 1] || { title: COL_TITLES[n - 1], ref: "" }, done = !!bestTxt(colKey(n));
-    g += `<g class="stop${done ? " done" : ""}${n === G.colN ? " sel" : ""}" data-n="${n}"><title>${esc(info.title)}</title><circle cx="${p.x}" cy="${p.y}" r="22"/><text x="${p.x}" y="${p.y + 7}">${n}</text></g>`;
+    const p = P(n), info = (G.menu.col || [])[n - 1] || { title: COL_TITLES[n - 1], ref: "" }, done = !!bestTxt(colKey(n)), locked = n > COL_OPEN;
+    const t = info.title.length > 24 ? info.title.slice(0, 23) + "…" : info.title;
+    g += `<g class="lv${done ? " done" : ""}${n === G.colN ? " sel" : ""}${locked ? " locked" : ""}" data-n="${n}"><title>${esc(info.title)} · ${esc(info.ref)}</title>
+      <rect x="${p.x}" y="${p.y - 32}" width="250" height="64" rx="4"/><text class="n" x="${p.x + 14}" y="${p.y + 8}">${n}</text>
+      <text x="${p.x + 52}" y="${p.y - 5}">${esc(t)}</text><text x="${p.x + 52}" y="${p.y + 16}" style="fill:#999">${locked ? "coming soon" : esc(info.ref.replace("Colossians ", ""))}</text></g>`;
   }
-  $("#road").innerHTML = `<svg viewBox="0 0 1000 300"><path class="road" d="${d}"/><path class="mid" d="${d}"/>
-    <text class="place" x="30" y="20">ROME</text><text class="place end" x="970" y="292">COLOSSAE</text>${g}</svg>`;
-  for (const s of document.querySelectorAll("#road .stop")) s.onclick = () => { G.colN = +s.dataset.n; drawMenu(); };
+  $("#climb").innerHTML = `<svg viewBox="0 0 ${W} ${H}"><defs><linearGradient id="dl" x1="0" y1="1" x2="0" y2="0">
+    <stop offset="0" stop-color="#0c0e12"/><stop offset=".55" stop-color="#2e3238"/><stop offset=".85" stop-color="#8a8f96"/><stop offset="1" stop-color="#f4f1e8"/></linearGradient></defs>
+    <rect width="${W}" height="${H}" fill="url(#dl)"/><path class="path" d="${path}"/>
+    <text class="zone" x="${W - 14}" y="${H - 12}" text-anchor="end" fill="#666">THE UNDERLEVELS</text><text class="zone" x="${W - 14}" y="24" text-anchor="end" fill="#555">THE LIGHT</text>${g}</svg>`;
+  for (const s of document.querySelectorAll("#climb .lv")) s.onclick = () => { G.colN = +s.dataset.n; drawMenu(); };
   const info = (G.menu.col || [])[G.colN - 1] || { title: COL_TITLES[G.colN - 1], ref: "", n: 0 }, b = bestTxt(colKey(G.colN));
-  $("#col-sel").innerHTML = `<b>${G.colN} · ${esc(info.title)}</b><small>${esc(info.ref)}${info.n ? " · " + info.n + " questions" : ""}${b ? " · your best " + b : ""}</small>`;
+  $("#col-sel").innerHTML = `<b>Level ${G.colN} · ${esc(info.title)}</b><small>${esc(info.ref)}${G.colN > COL_OPEN ? " · coming soon" : info.n ? " · " + info.n + " questions" : ""}${b ? " · your best " + b : ""}</small>`;
 }
 function drawDoors(now) {
   const today = adventToday(now);
@@ -186,7 +194,7 @@ $("#go").onclick = () => { if ((G.page || "home") in PAGE_KIND && !curStage().lo
 $("#again").onclick = () => start(false);
 $("#next").onclick = () => {
   if (G.kind === "tutorial") { stop(); show("#menu"); goPage("daily"); return; }
-  if (G.kind === "colossians") { if (G.colN >= COL_N) { stop(); show("#menu"); drawMenu(); return; } G.colN++; start(true); return; }
+  if (G.kind === "colossians") { if (G.colN >= COL_OPEN) { stop(); show("#menu"); drawMenu(); return; } G.colN++; start(true); return; }
   if (G.kind === "advent") { G.door = Math.min(ADVENT_N + 1, G.door + 1); if (curStage().locked) { stop(); show("#menu"); drawMenu(); return; } start(true); return; }
   toFree(); G.seed = newSeed(); start(true);
 };
@@ -952,7 +960,7 @@ async function results() {
     pb = r.best ? (r.prev ? ` · <b class="pb">New best</b> (was ${r.prev.total.toFixed(2)})` : ` · <b class="pb">First run on it</b>: your ghost races you next time`) : ` · best ${r.prev.total.toFixed(2)} (+${(total - r.prev.total).toFixed(2)})`;
   }
   $("#res-total").textContent = total.toFixed(2) + " s";
-  $("#next").textContent = G.kind === "tutorial" ? "Try the daily" : G.kind === "colossians" ? (G.colN >= COL_N ? "Menu" : "Next stage") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
+  $("#next").textContent = G.kind === "tutorial" ? "Try the daily" : G.kind === "colossians" ? (G.colN >= COL_OPEN ? "Menu" : "Next level") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
   $("#next").disabled = G.kind === "advent" && G.door <= ADVENT_N && stageFor("advent", new Date(), 0, G.door + 1).locked;
   boardAfterRun(st.done && !BOT && RUN.stage.key && RUN.key === RUN.stage.key && st.mode === "course" ? { total, t: st.t, pen: st.penalties, ghost: G.ghostRec.s.slice() } : null);
   $("#res-split").innerHTML = esc(RUN.stage.label) + " · " + (st.mode === "range" ? "Range · " : "") + `${st.t.toFixed(2)} s on the clock + ${st.penalties} s penalties · ${st.log.reduce((n, e) => n + e.wrong.length, 0)} no-shoots · ${st.falls} falls` + pb;

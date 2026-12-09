@@ -176,6 +176,31 @@ function dressCity(course) {
       fps.push([x0, z, x1, z + dz]);
     }
   }
+  // The underlevels (Colossians, user 2026-12-08: "dimly lit places with lots of tall buildings all around and also grungy"):
+  // a canyon of tall towers close on both sides, overpasses overhead, sodium lamps on the decks. Deeper = taller, closer,
+  // more overhead. All visual (no collision), on their own stream, so the course itself is as it was.
+  if (course.under != null) {
+    const k = course.under, ur = mulberry((course.seed * 7349) ^ 0xdeed), U = (a, b) => a + ur() * (b - a);
+    for (const side of [-1, 1]) for (let z = -40; z < course.length + 60; z += U(7, 12)) {
+      const c = at(z), w = U(6, 13), dz = U(7, 12), xn = c.x + side * U(10, 19) * (1 + k * 0.6);
+      const x0 = side > 0 ? xn : xn - w, x1 = side > 0 ? xn + w : xn;
+      if (hitsFp(x0, z, x1, z + dz, 1) || rangeSide(z) === side) continue;   // the bays keep their range open
+      deco.push({ type: "tower", min: [x0, STREET, z], max: [x1, c.y + U(26, 80) * (1 - 0.6 * k), z + dz], neon: ur() < 0.3 });
+      fps.push([x0, z, x1, z + dz]);
+    }
+    for (let z = 6; z < course.length; z += U(16, 30)) {
+      if (ur() > 0.9 - 0.75 * k || bays.some(b => z + 8 > b.z0 && z < b.z1)) continue;
+      const c = at(z), h = c.y + U(15, 24), dz = U(4, 8);
+      deco.push({ type: "span", min: [c.x - 55, h, z], max: [c.x + 55, h + U(1.2, 2.2), z + dz] });
+    }
+    let n = 0;
+    for (const d of decks) {
+      if (n > 36 || d.max[0] - d.min[0] < 3 || d.max[2] - d.min[2] < 5) continue;
+      const x = ur() < 0.5 ? d.min[0] - 0.15 : d.max[0] + 0.15, z = d.min[2] + 1;
+      deco.push({ type: "lamp", min: [x - 0.1, d.max[1], z - 0.1], max: [x + 0.1, d.max[1] + 3.4, z + 0.1], side: x < d.min[0] ? 1 : -1 });
+      n++;
+    }
+  }
   deco.push({ type: "street", y: STREET, z0: -200, z1: course.length + 300 });
   course.deco = deco;
   course.street = STREET;

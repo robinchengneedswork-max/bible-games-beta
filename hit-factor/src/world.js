@@ -1037,7 +1037,7 @@ function generateCourse(seed, bays = CFG.BAYS, opts = {}) {
     legs.push(leg);
     z += len;
   }
-  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, gates, bridges, sentries, mechs, halls, choices, checkpoints, shells, nests, barriers, spawn, legs });
+  return placeLegs({ seed, boxes, waypoints, positions, marks, fields, rigs, ladders, gates, bridges, sentries, mechs, halls, choices, checkpoints, shells, nests, barriers, spawn, legs, under: opts.under });
 }
 
 // Dress each leg as city in its own frame (one street level for the whole course), then turn and move it into
@@ -1051,7 +1051,7 @@ function placeLegs(C) {
   C.legs.forEach((L, li) => {
     const sl = k => C[k].slice(L.start[SNAP[k]], L.end[SNAP[k]]);
     const sub = { seed: C.seed + li * 7919, boxes: sl("boxes"), waypoints: sl("waypoints"), positions: sl("positions"), rigs: sl("rigs"),
-      spawn: li === 0 ? C.spawn : { x: 0, z: -4 }, length: L.len, streetY: street, shells: sl("shells") };
+      spawn: li === 0 ? C.spawn : { x: 0, z: -4 }, length: L.len, streetY: street, shells: sl("shells"), under: C.under };
     const own = sub.boxes.length;
     dressCity(sub);
     const X = L.X, heading = xfVec(0, 1, X);
@@ -1155,7 +1155,7 @@ function placeLegs(C) {
   const last = C.legs[C.legs.length - 1];
   return { seed: C.seed, boxes: out.boxes, waypoints: out.waypoints, positions: out.positions, marks: out.marks, fields: C.fields, rigs: out.rigs, gates: out.gates, bridges: out.bridges, sentries: out.sentries, mechs: out.mechs, halls: out.halls, choices: out.choices, nests: out.nests, barriers: out.barriers,
     checkpoints: out.checkpoints.filter(k => out.boxes.some(b => (b.plat || b.kind === "range") && Math.abs(b.max[1] - k.y) < 0.05 && k.x > b.min[0] && k.x < b.max[0] && k.z > b.min[2] && k.z < b.max[2])),   // only over a floor
-    ladders: out.ladders, spawn: C.spawn, deco: out.deco, street, legs: C.legs.map(L => ({ q: L.q, O: L.O, turn: L.turn })),
+    ladders: out.ladders, spawn: C.spawn, deco: out.deco, street, under: C.under, legs: C.legs.map(L => ({ q: L.q, O: L.O, turn: L.turn })),
     length: C.legs.reduce((a, L) => a + L.len, 0) };
 }
 
