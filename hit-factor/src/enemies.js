@@ -41,11 +41,11 @@ const headPt = pl => ({ x: pl.pos.x, y: pl.pos.y + pl.h - 0.25, z: pl.pos.z });
 // the sentry fired at its trailing laser, so anyone running was never there). Aimed at your chest, horizontal lead only
 // (a jump still throws it off); change direction, slide, jump or get behind something.
 // extra = time before it fires (the lock): it leads you over that too, so the spot is where you'd be if you kept going.
-function leadAt(from, pl, extra = 0) {
+function leadAt(from, pl, extra = 0, speed = CFG.BOLT_SPEED) {
   const c = { x: pl.pos.x, y: pl.pos.y + pl.h * 0.6, z: pl.pos.z };
-  let t = Math.hypot(c.x - from.x, c.y - from.y, c.z - from.z) / CFG.BOLT_SPEED;
-  for (let k = 0; k < 2; k++) { const p = { x: c.x + pl.vel.x * (t + extra), z: c.z + pl.vel.z * (t + extra) }; t = Math.hypot(p.x - from.x, c.y - from.y, p.z - from.z) / CFG.BOLT_SPEED; }
-  return { x: c.x + pl.vel.x * (t + extra), y: c.y, z: c.z + pl.vel.z * (t + extra) };
+  let t = Math.hypot(c.x - from.x, c.y - from.y, c.z - from.z) / speed;
+  for (let k = 0; k < 2; k++) { const p = { x: c.x + pl.vel.x * (t + extra), z: c.z + pl.vel.z * (t + extra) }; t = Math.hypot(p.x - from.x, c.y - from.y, p.z - from.z) / speed; }
+  return { x: c.x + pl.vel.x * (t + extra), y: c.y + (pl.line ? pl.vel.y * (t + extra) : 0), z: c.z + pl.vel.z * (t + extra) };   // on a cable / pipe: down it too
 }
 
 function createEnemies(st) {
@@ -53,18 +53,20 @@ function createEnemies(st) {
   st.sentries = (c.sentries || []).map(s => ({ s, hp: CFG.SENTRY_HP, alive: true, charge: 0, cool: 0, lockAt: 0, lockPt: null, aim: null, sees: false, los: 0,
     near: nearBoxes(c.boxes, s, CFG.SENTRY_RANGE + 2) }));
   st.bolts = [];
-  st.mechs = (c.mechs || []).map(m => ({ m, phase: "idle", pos: { x: m.home.x, z: m.home.z }, y: m.y, yaw: yawOf(m.face), walk: 0, kneel: 0,
+  st.mechs = (c.mechs || []).map(m => ({ m, phase: "idle", pos: { x: m.home.x, z: m.home.z }, y: m.ceilY != null ? m.ceilY : m.y, ceilK: m.ceilY != null ? 1 : 0, yaw: yawOf(m.face), walk: 0, kneel: 0,
     rounds: null, finish: null, round: 0, q: null, seq: 0, dead: [false, false, false, false], parts: [true, true, true, true], hits: [0, 0, 0, 0], rackTaken: false,
     lockUntil: -1, next: 0, tell: -1, volley: 0, volleyAt: 0, done: 0, stagger: -1, los: 0, sees: false,
     near: nearBoxes(c.boxes, { x: m.home.x, y: m.y + 3, z: m.home.z }, 45).filter(b => b.kind !== "mechdoor"),
     // What it walks round on the warehouse floor (crate stacks, the gantry steps): boxes inside its zone at its height.
-    solid: m.zone ? c.boxes.filter(b => b.kind === "crate" && b.max[0] > m.zone.min[0] && b.min[0] < m.zone.max[0] && b.max[2] > m.zone.min[2] && b.min[2] < m.zone.max[2]) : [] }));
+    lava: m.zone ? c.boxes.filter(b => b.kind === "lava" && b.max[0] > m.zone.min[0] && b.min[0] < m.zone.max[0] && b.max[2] > m.zone.min[2] && b.min[2] < m.zone.max[2]) : [],
+    solid: m.zone ? c.boxes.filter(b => (b.kind === "crate" || b.kind === "shelf" || b.mechBlock) && b.max[0] > m.zone.min[0] && b.min[0] < m.zone.max[0] && b.max[2] > m.zone.min[2] && b.min[2] < m.zone.max[2]) : [] }));
   st.qte = null;
   st.mq = 0;
   st.trail = []; st.safeUntil = -1; st.shots = 0; st.cp = -1;   // the last checkpoint run through (index into course.checkpoints)
   st.choices = (c.choices || []).map(() => ({ q: null, done: false, slammed: [false, false, false, false] }));
   st.dq = 0;
   st.focus = CFG.FOCUS_MAX; st.focusOn = false; st.focusIdle = 0;
+  createFoes(st);                                                  // foes.js (sprint "vocab")
 }
 
 // ------------------------------------------------------------------------------------------ focus
@@ -86,6 +88,7 @@ function focusGain(st, what) { if (st.focus != null) st.focus = Math.min(CFG.FOC
 // A zap (a drone that reaches you, a bolt): your speed halves and the screen fills with static.
 function zapPlayer(st, pl, at) {
   pl.vel.x *= 0.5; pl.vel.z *= 0.5;
+  if (pl.line) pl.line.s = Math.sign(pl.line.s || 1) * Math.max(4, Math.abs(pl.line.s) * 0.6);   // on a cable / pipe: the ride slows
   st.zapUntil = st.t + CFG.DRONE_ZAP;
   st.events.push({ kind: "zap", x: at.x, y: at.y, z: at.z });
 }
@@ -156,7 +159,11 @@ function boltsTick(st, pl, dt) {
     if (segBlocked(a, n, b.near)) { b.alive = false; st.events.push({ kind: "boltHit", x: n.x, y: n.y, z: n.z }); continue; }
     b.x = n.x; b.y = n.y; b.z = n.z;
     const cy = Math.max(pl.pos.y + 0.3, Math.min(pl.pos.y + pl.h - 0.2, b.y));
-    if (Math.hypot(b.x - pl.pos.x, b.y - cy, b.z - pl.pos.z) < CFG.BOLT_R && !(st.t < st.safeUntil)) { b.alive = false; shotDown(st, pl, b); continue; }
+    if (Math.hypot(b.x - pl.pos.x, b.y - cy, b.z - pl.pos.z) < CFG.BOLT_R && !(st.t < st.safeUntil)) {
+      b.alive = false;
+      if (b.who === "escort") { zapPlayer(st, pl, b); st.safeUntil = st.t + 0.8; } else shotDown(st, pl, b);   // zipline drones only zap
+      continue;
+    }
     if (st.t - b.born > 3) b.alive = false;
   }
   st.bolts = st.bolts.filter(b => b.alive);
@@ -197,6 +204,7 @@ const mechRight = ms => ({ x: Math.cos(ms.yaw), z: -Math.sin(ms.yaw) });
 // (ms.walk, ms.moveK), kneeling (ms.kneel), a stagger (ms.staggerK) and its gun arm on its aim (ms.aimAt, ms.aimK). Pure: the
 // hit test, its eyes, its muzzle and the drawing (render.js) all read this, so what you see is what you hit.
 function mechRigLocal(ms) {
+  if (ms.m && ms.m.variant === "spider") return spiderRig(ms);   // foes.js
   const K = MECH_RIG, ph = (ms.walk || 0) * 2.4, mv = ms.moveK || 0, kn = Math.min(1, ms.kneel || 0), sg = ms.staggerK || 0;
   const dir = (p, side) => { const v = { x: side, y: -Math.cos(p), z: Math.sin(p) }, n = Math.hypot(v.x, v.y, v.z); return { x: v.x / n, y: v.y / n, z: v.z / n }; };
   const add = (a, d, l) => ({ x: a.x + d.x * l, y: a.y + d.y * l, z: a.z + d.z * l });
@@ -235,7 +243,14 @@ function mechRigLocal(ms) {
   });
   return { hipY, legs, arms, chest, head };
 }
-const mechToWorld = (ms, p) => { const f = mechFwd(ms), r = mechRight(ms); return { x: ms.pos.x + r.x * p.x + f.x * p.z, y: ms.y + p.y, z: ms.pos.z + r.z * p.x + f.z * p.z }; };
+// Its frame to the world. On a wall (the Spider, wallK 0..1) the frame pitches back about its right axis: at 1 its up is the
+// wall's normal and its front points up the wall.
+// On the ceiling (the Spider, ceilK 0..1): first a roll about its front axis - at 1 it hangs upside down, its feet up.
+const mechToWorld = (ms, p) => {
+  if (ms.ceilK > 0) { const q = ms.ceilK * Math.PI, cq = Math.cos(q), sq = Math.sin(q); p = { x: p.x * cq - p.y * sq, y: p.x * sq + p.y * cq, z: p.z }; }
+  const f = mechFwd(ms), r = mechRight(ms), a = (ms.wallK || 0) * Math.PI / 2, c = Math.cos(a), s = Math.sin(a);
+  return { x: ms.pos.x + r.x * p.x - f.x * s * p.y + f.x * c * p.z, y: ms.y + c * p.y + s * p.z, z: ms.pos.z + r.z * p.x - f.z * s * p.y + f.z * c * p.z };
+};
 // Its four limbs where they are now: { x, y, z (where its tag pins, on the lower bone), nx, nz (its front), w, h,
 // part, live, segs: [[a, b, r], [b, c, r]] (the two bones as capsules, for the hit test) }.
 function mechPlates(st, i) {
@@ -251,7 +266,7 @@ function mechPlates(st, i) {
 const mechDrop = ms => Math.max(0, 3.78 - mechRigLocal(ms).hipY);
 const mechHead = ms => mechToWorld(ms, mechRigLocal(ms).head);
 // The gun rides along its right forearm (arm 1) and fires from just past the fist.
-const mechMuzzle = ms => { const A = mechRigLocal(ms).arms[1]; return mechToWorld(ms, { x: A.hand.x + A.fo.x * 0.9, y: A.hand.y + A.fo.y * 0.9 - 0.15, z: A.hand.z + A.fo.z * 0.9 }); };
+const mechMuzzle = ms => { if (ms.m && ms.m.variant === "spider") { const h = mechRigLocal(ms).head; return mechToWorld(ms, { x: h.x, y: h.y - 0.1, z: h.z + 0.7 }); } const A = mechRigLocal(ms).arms[1]; return mechToWorld(ms, { x: A.hand.x + A.fo.x * 0.9, y: A.hand.y + A.fo.y * 0.9 - 0.15, z: A.hand.z + A.fo.z * 0.9 }); };
 // Ray (unit d from o) against a capsule a-b of radius r: the distance along the ray where it enters, or -1.
 function rayCapsule(o, d, a, b, r) {
   const v = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, w = { x: o.x - a.x, y: o.y - a.y, z: o.z - a.z };
@@ -272,7 +287,9 @@ function mechQuestions(st, i) {
   const picks = M.picks && M.picks.length ? M.picks : (st.content.gates || []).slice().reverse();
   const orders = M.orders || [];
   const pick = () => (picks.length ? picks[st.mq++ % picks.length] : null);
-  const rounds = [pick(), orders.length ? orders[i % orders.length] : pick()].filter(Boolean);
+  const v = st.mechs[i] && st.mechs[i].m.variant;
+  const rounds = v === "spider" && orders.length ? [orders[i % orders.length], orders[(i + 1) % orders.length] !== orders[i % orders.length] ? orders[(i + 1) % orders.length] : pick()].filter(Boolean)   // the Spider: shoot its legs in order
+    : [pick(), orders.length ? orders[i % orders.length] : pick()].filter(Boolean);
   const finish = Array.from({ length: 8 }, pick).filter(Boolean);
   // A wrong finisher answer: it gets up with an easy one (content.mech.easy; campaigns: more of the pool).
   const easy = M.easy && M.easy.length ? M.easy.slice() : Array.from({ length: 4 }, pick).filter(Boolean);
@@ -286,6 +303,9 @@ function mechLogEntry(st, q, i) {
 function mechNextRound(st, i) {
   const ms = st.mechs[i];
   ms.q = ms.rounds[ms.round] || null; ms.seq = 0; ms.dead = [false, false, false, false];
+  // An order round shoots every part off; a round after it found nothing to shoot and the fight stalled for good (the Spider, all
+  // order rounds, never dropped - user 2026-12-10). A new round with no armour left puts it all back on.
+  if (ms.q && ms.parts.every(p => !p)) { ms.parts = [true, true, true, true]; ms.hits = [0, 0, 0, 0]; st.events.push({ kind: "mechRearm", mech: i }); }
   if (!ms.q) {   // armour done: it kneels (any parts still on blow off)
     ms.phase = "down"; ms.parts = [false, false, false, false]; ms.tell = -1; ms.volley = 0;
     st.events.push({ kind: "mechKneel", mech: i });
@@ -296,13 +316,16 @@ function mechsTick(st, pl, dt) {
   const head = headPt(pl);
   st.mechs.forEach((ms, i) => {
     const m = ms.m;
+    if (ms.phase !== "fight" && ms.wallK > 0) spiderOff(ms, dt);           // off the wall to kneel / die
+    if (ms.phase === "down" && (ms.ceilK > 0 || ms.falling)) { spiderDrop(st, ms, i, dt); return; }   // armour done: off the ceiling, down to the floor
     if (ms.phase === "dead") { ms.kneel = Math.min(1.25, ms.kneel + dt); return; }
+    if (ms.shieldOff > 0 && (ms.shieldOff -= dt) <= 0) { ms.shieldOff = 0; st.events.push({ kind: "shieldBack", mech: i }); }
     if (ms.phase === "idle") {
       const inside = m.zone ? inAABB(pl.pos, m.zone) : Math.hypot(pl.pos.x - m.home.x, pl.pos.z - m.home.z) < CFG.MECH_WAKE && Math.abs(pl.pos.y - m.y) < 5;
       if (inside) {
         if (m.entry && !st.bot) { mechEntry(m, true); st.events.push({ kind: "mechShut", mech: i }); }   // the door comes down behind you
         const Q = mechQuestions(st, i);
-        ms.rounds = Q.rounds; ms.finish = Q.finish; ms.easy = Q.easy; ms.phase = "fight"; ms.next = st.t + 2.2;
+        ms.rounds = Q.rounds; ms.finish = Q.finish; ms.easy = Q.easy; ms.phase = "fight"; ms.next = st.t + 2.2; ms.wokeAt = st.t;
         st.events.push({ kind: "mechWake", mech: i });
         mechNextRound(st, i);
       }
@@ -315,8 +338,10 @@ function mechsTick(st, pl, dt) {
     // to use its guns so its not just walk straight up to you"), and a plate off sends it behind a crate stack for a moment
     // ("when its plate breaks it can maybe take cover"). No zone: it paces its line. Either way it turns to face you and
     // fires when it can see you; it stands still only for the lock and the volley (the dodge stays fair).
-    if (ms.coverAsk) { ms.coverAsk = false; mechTakeCover(st, ms, pl); }
-    if (m.zone) { mechMove(st, ms, pl, dt); ms.y = mechGround(m, ms.pos.x, ms.pos.z); }
+    const climbing = !!(m.walls && spiderClimb(st, ms, pl, dt));
+    if (ms.coverAsk && !climbing) { ms.coverAsk = false; mechTakeCover(st, ms, pl); }
+    if (climbing) { /* spiderClimb moved it */ }
+    else if (m.zone) { mechMove(st, ms, pl, dt); ms.y = ms.ceilK > 0 ? m.ceilY : mechGround(m, ms.pos.x, ms.pos.z); }
     else {
       ms.walk += dt * (st.t < ms.stagger ? 0 : 1);
       const k = Math.sin(ms.walk * 0.42);
@@ -324,10 +349,16 @@ function mechsTick(st, pl, dt) {
     }
     const want = Math.atan2(-(pl.pos.x - ms.pos.x), -(pl.pos.z - ms.pos.z));
     let dy = want - ms.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
-    ms.yaw += Math.max(-1.1 * dt, Math.min(1.1 * dt, dy));
+    const turn = m.variant === "bulwark" ? CFG.BULWARK_TURN : 1.1;     // the Bulwark turns slowly behind its shield: flank it
+    if (!climbing) ms.yaw += Math.max(-turn * dt, Math.min(turn * dt, dy));
     if ((ms.los -= dt) <= 0) { ms.los = 0.06; ms.sees = !segBlocked(mechHead(ms), head, ms.near); }
     if (ms.volley > 0) {
-      if (st.t >= ms.volleyAt) { fireBolt(st, mechMuzzle(ms), ms.lockPt, "mech"); ms.volley--; ms.volleyAt = st.t + 0.1; }
+      if (!ms.lockPt) ms.volley = 0;                                       // (never a shot at nothing)
+      else if (st.t >= ms.volleyAt) {
+        const r = () => (st.drng ? st.drng() : Math.random()) * 2 - 1, P = ms.lockPt, S = CFG.MECH_SPREAD;
+        const to = ms.volley === CFG.MECH_VOLLEY ? P : { x: P.x + r() * S, y: P.y + r() * S * 0.6, z: P.z + r() * S };   // the first dead on, the rest spread
+        fireBolt(st, mechMuzzle(ms), to, "mech"); ms.volley--; ms.volleyAt = st.t + CFG.MECH_VOLLEY_GAP;
+      }
       if (!ms.volley) { ms.next = st.t + CFG.MECH_FIRE_EVERY; ms.lockPt = null; }
     } else if (ms.lockAt > 0) {
       if (st.t >= ms.lockAt) { ms.lockAt = 0; ms.volley = CFG.MECH_VOLLEY; ms.volleyAt = st.t; }
@@ -341,6 +372,79 @@ function mechsTick(st, pl, dt) {
     ms.aimK = (ms.aimK || 0) + ((aim ? 1 : 0) - (ms.aimK || 0)) * Math.min(1, dt * 7);
     ms.staggerK = st.t < ms.stagger ? Math.min(1, (ms.stagger - st.t) / 0.6) : Math.max(0, (ms.staggerK || 0) - dt * 4);
   });
+}
+
+// The Spider's wall climb (sprint "tour"): every SPIDER_CLIMB_EVERY s (and when it would take cover) it walks to the nearer of
+// its warehouse's wall spots, faces the wall, climbs SPIDER_WALL_H m up it (wallK 0 -> 1: its frame pitches back, legs on the
+// wall), fires from there SPIDER_HOLD s, and climbs down. True while it's busy with it (mechsTick then doesn't walk or turn it).
+const SPIDER_WALL_H = 5.5, SPIDER_HOLD = 6, SPIDER_CLIMB_EVERY = 12;
+function spiderClimb(st, ms, pl, dt) {
+  const m = ms.m;
+  if (ms.ceilK > 0) return false;                                       // on the ceiling: it stays up there till its armour's off
+  let C = ms.climb;
+  if (!C) {
+    if (ms.nextClimb == null) ms.nextClimb = st.t + 5;
+    if (st.bot || !(st.t >= ms.nextClimb || ms.coverAsk) || ms.y > m.y + 0.05 || ms.volley > 0) return false;
+    ms.coverAsk = false;
+    const w = m.walls.reduce((a, b) => Math.hypot(a.x - ms.pos.x, a.z - ms.pos.z) <= Math.hypot(b.x - ms.pos.x, b.z - ms.pos.z) ? a : b);
+    C = ms.climb = { w, st: "go", t: 0, k: 0, foot: { x: w.x + w.n.x * 4.4, z: w.z + w.n.z * 4.4 } };
+    // Behind the gantry warehouse's block: round it first (m.via, back to front), the way the bot goes.
+    const along = p => (p.x - w.x) * w.n.x + (p.z - w.z) * w.n.z;
+    C.path = (m.via && along(ms.pos) > along(m.via[1]) + 1 ? m.via.filter(v => along(v) < along(ms.pos) - 0.5) : []).concat([C.foot]);
+    ms.tell = -1; ms.lockAt = 0; if (!(ms.volley > 0)) ms.lockPt = null;
+  }
+  const w = C.w, place = () => { ms.wallK = C.k; ms.pos.x = C.foot.x + (w.x - C.foot.x) * C.k; ms.pos.z = C.foot.z + (w.z - C.foot.z) * C.k; ms.y = m.y + C.k * SPIDER_WALL_H; };
+  if (C.st === "go") {
+    const tg = C.path[0];
+    if (C.path.length > 1 && Math.hypot(tg.x - ms.pos.x, tg.z - ms.pos.z) < 0.8) C.path.shift();
+    const dx = C.path[0].x - ms.pos.x, dz = C.path[0].z - ms.pos.z, d = Math.hypot(dx, dz);
+    C.t += dt;
+    if (C.t > 14) { ms.climb = null; ms.nextClimb = st.t + 6; return false; }   // couldn't get there: try again later
+    if (d > 0.3) {
+      // Straight for it; blocked (a crate stack, the gantry warehouse's block), veer round it - keep veering the way that worked.
+      const step = Math.min(d, CFG.MECH_SPEED * 1.6 * dt), sg = C.sg || 1;
+      let moved = false;
+      for (const a of [0, 0.6 * sg, 1.2 * sg, 1.57 * sg, -0.6 * sg, -1.2 * sg, -1.57 * sg]) {
+        const c = Math.cos(a), sn = Math.sin(a), vx = dx * c - dz * sn, vz = dx * sn + dz * c, x0 = ms.pos.x, z0 = ms.pos.z;
+        if (mechFree(ms, x0 + vx / d * step, z0 + vz / d * step)) { ms.pos.x += vx / d * step; ms.pos.z += vz / d * step; if (a) C.sg = Math.sign(a); moved = true; break; }
+      }
+      if (!moved) { ms.climb = null; ms.nextClimb = st.t + 6; return false; }
+      ms.walk += dt * 1.6; return true;
+    }
+    const want = Math.atan2(w.n.x, w.n.z);                             // facing the wall
+    let dy = want - ms.yaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+    ms.yaw += Math.max(-3 * dt, Math.min(3 * dt, dy)); ms.walk += dt;
+    if (Math.abs(dy) < 0.05) { ms.yaw = want; C.st = "up"; }
+    return true;
+  }
+  if (C.st === "up") {
+    C.k = Math.min(1, C.k + dt / 0.9); place(); ms.walk += dt * 2;
+    if (C.k >= 1) { C.st = "hold"; C.until = st.t + SPIDER_HOLD; st.events.push({ kind: "spiderUp", x: ms.pos.x, y: ms.y, z: ms.pos.z }); }
+    return true;
+  }
+  if (C.st === "hold") { if (st.t >= C.until && !(ms.volley > 0) && !(ms.lockAt > 0)) C.st = "down"; return true; }
+  C.k = Math.max(0, C.k - dt / 0.7); place(); ms.walk += dt * 2;
+  if (C.k <= 0) { ms.climb = null; ms.wallK = 0; ms.nextClimb = st.t + SPIDER_CLIMB_EVERY; return false; }
+  return true;
+}
+// Off the ceiling (its armour's done): it lets go, falls (turning over as it goes) and lands on its feet with a crash - then
+// it kneels for the finisher (mechFinishNear waits for it to land).
+function spiderDrop(st, ms, i, dt) {
+  const g = mechGround(ms.m, ms.pos.x, ms.pos.z);
+  ms.falling = true;
+  ms.fallV = (ms.fallV || 0) + 22 * dt;
+  ms.y = Math.max(g, ms.y - ms.fallV * dt);
+  const H = ms.m.ceilY - g;
+  ms.ceilK = Math.max(0, Math.min(1, (ms.y - g) / H * 1.25 - 0.25));        // upright a little before it hits
+  if (ms.y <= g) { ms.y = g; ms.ceilK = 0; ms.fallV = 0; ms.falling = false; st.events.push({ kind: "spiderLand", mech: i, x: ms.pos.x, y: g, z: ms.pos.z }); }
+}
+// Off the wall at once (it's kneeling or dead): drops to the floor at its foot.
+function spiderOff(ms, dt) {
+  const C = ms.climb;
+  ms.wallK = Math.max(0, ms.wallK - dt * 2.5);
+  if (C) { ms.pos.x = C.foot.x + (C.w.x - C.foot.x) * ms.wallK; ms.pos.z = C.foot.z + (C.w.z - C.foot.z) * ms.wallK; }
+  ms.y = ms.m.y + ms.wallK * SPIDER_WALL_H;
+  if (!ms.wallK) ms.climb = null;
 }
 
 // The ground under the mech at (x, z): the warehouse floor, its mezzanine (2F), or the stairs up to it (a ramp for its feet).
@@ -358,8 +462,9 @@ function mechGround(m, x, z) {
 function mechFree(ms, x, z) {
   const r = 1.5, Z = ms.m.zone, h = ms.y == null ? ms.m.y : ms.y, q = 1.2;
   if (!(x > Z.min[0] + r && x < Z.max[0] - r && z > Z.min[2] + r && z < Z.max[2] - r)) return false;
+  if (ms.lava && h < ms.m.y + 1 && ms.lava.some(b => x > b.min[0] - r && x < b.max[0] + r && z > b.min[2] - r && z < b.max[2] + r)) return false;   // (the foundry: it keeps to the island)
   if (ms.m.mezz) for (const [ox, oz] of [[0, 0], [q, 0], [-q, 0], [0, q], [0, -q]]) if (Math.abs(mechGround(ms.m, x + ox, z + oz) - h) > 0.9) return false;
-  return !ms.solid.some(b => b.max[1] > h + 0.3 && b.min[1] < h + 3 && x > b.min[0] - r && x < b.max[0] + r && z > b.min[2] - r && z < b.max[2] + r);
+  return !ms.solid.some(b => (b.mechBlock || (b.max[1] > h + 0.3 && b.min[1] < h + 3)) && x > b.min[0] - r && x < b.max[0] + r && z > b.min[2] - r && z < b.max[2] + r);
 }
 // You're up on the 2F and it isn't (or the other way round) for a moment: it takes the stairs (user 2026-12-07: "stairs to 2f so
 // robot can come up"). The way to walk, or null when it's on your level.
@@ -452,7 +557,9 @@ function mechTakeCover(st, ms, pl) {
   if (!ms.m.zone) return;
   ms.coverPt = pl ? mechCoverPt(ms, pl) : null;
   ms.coverUntil = st.t + CFG.MECH_COVER;
-  ms.tell = -1; ms.lockAt = 0; ms.lockPt = null;                      // it breaks off a shot to get there (a volley already going finishes)
+  // It breaks off a shot to get there; a volley already going finishes - so it keeps its locked spot. (The long-standing freeze,
+  // fixed 2026-12-10: armour shot off mid-volley sent it to cover with lockPt null; every tick fireBolt threw on it, forever.)
+  ms.tell = -1; ms.lockAt = 0; if (!(ms.volley > 0)) ms.lockPt = null;
   ms.next = Math.max(ms.next, ms.coverUntil + 0.4);
 }
 
@@ -476,7 +583,7 @@ function mechShot(st, r, out) {
   // The right one takes a couple of hits (user 2026-12-07: "armor plates can take a couple hits"): what your gun needs on bay
   // steel (pistol 3, rifle 2, shotgun 1); a knife slash is MELEE_HITS. A wrong one still locks it on the first.
   if (q.kind === "order" ? opt.order !== ms.seq : !opt.ok) return wrong();
-  ms.hits[part] = (ms.hits[part] || 0) + (r.melee ? CFG.MELEE_HITS : 1);
+  ms.hits[part] = (ms.hits[part] || 0) + (r.melee ? (r.meleeHits || CFG.MELEE_HITS) : 1);
   const need = mechHitsNeeded(st);
   if (ms.hits[part] < need) {
     st.events.push({ kind: "mechHit", mech: i, part, n: ms.hits[part], need });
@@ -505,15 +612,28 @@ const mechHitsNeeded = st => { const g = activeGun(st); return (g && g.spec && g
 
 // The rifle on the warehouse gantry (world.js m.rack): one mag, no reloads. E within reach takes it (your pistol goes on your
 // back); spent, or the mech down, it's dropped and the pistol's back in your hand's place (holstered).
+// Sprint "tour": a warehouse can have several (m.racks, each a rifle or a shotgun); ms.taken[k]; one in hand at a time (taking
+// another drops the one you have).
+const mechRacks = m => m.racks || (m.rack ? [m.rack] : []);
+function rackNear(st, pl) {
+  for (let i = 0; i < (st.mechs || []).length; i++) {
+    const ms = st.mechs[i];
+    if (ms.phase === "dead") continue;
+    const k = mechRacks(ms.m).findIndex((r, j) => !(ms.taken || [])[j] && Math.hypot(pl.pos.x - r.x, pl.pos.z - r.z) < CFG.PICKUP_RANGE && Math.abs(pl.pos.y - r.y) < 1.5);
+    if (k >= 0) return { i, k, r: mechRacks(ms.m)[k] };
+  }
+  return null;
+}
 function stageRackPickup(st, pl) {
   if (!st.running || st.done || st.gun) return false;
-  const i = (st.mechs || []).findIndex(ms => ms.m.rack && !ms.rackTaken && ms.phase !== "dead"
-    && Math.hypot(pl.pos.x - ms.m.rack.x, pl.pos.z - ms.m.rack.z) < CFG.PICKUP_RANGE && Math.abs(pl.pos.y - ms.m.rack.y) < 1.5);
-  if (i < 0) return false;
-  st.mechs[i].rackTaken = true;
+  const n = rackNear(st, pl);
+  if (!n) return false;
+  const ms = st.mechs[n.i], kind = n.r.kind || "rifle";
+  (ms.taken = ms.taken || [])[n.k] = true;
+  if (n.k === 0) ms.rackTaken = true;
   if (!st.sideSaved) st.sideSaved = st.side;
-  st.side = Object.assign(createGun("rifle"), { mag: CFG.GUNS.rifle.mag - 1, chamber: true, out: true, oneMag: true, from: i });
-  st.events.push({ kind: "rackPickup", mech: i }, { kind: "draw" });
+  st.side = Object.assign(createGun(kind), { mag: CFG.GUNS[kind].mag - 1, chamber: true, out: true, oneMag: true, from: n.i });
+  st.events.push({ kind: "rackPickup", mech: n.i, gun: kind }, { kind: "draw" });
   return true;
 }
 function rackDrop(st, why) {
@@ -525,7 +645,7 @@ function rackDrop(st, why) {
 
 // E near a kneeling mech: the finisher.
 function mechFinishNear(st, pl) {
-  return st.mechs.findIndex(ms => ms.phase === "down" && Math.hypot(pl.pos.x - ms.pos.x, pl.pos.z - ms.pos.z) < CFG.MECH_FINISH_R && Math.abs(pl.pos.y - ms.y) < 3);
+  return st.mechs.findIndex(ms => ms.phase === "down" && !(ms.ceilK > 0) && !ms.falling && Math.hypot(pl.pos.x - ms.pos.x, pl.pos.z - ms.pos.z) < CFG.MECH_FINISH_R && Math.abs(pl.pos.y - ms.y) < 3);
 }
 function stageFinish(st, pl) {
   if (!st.running || st.done || st.qte) return false;
@@ -643,33 +763,54 @@ function choicesTick(st, pl) {
 // and left click is melee"): what's in your hand when no gun is out. A slash reaches MELEE_R in a MELEE_ARC cone and takes the
 // nearest thing there: a drone, a sentry (from the gantry you can reach some), the mech's armour (as good as a shot: the right
 // part answers, the wrong one locks it). Not bay steel (the box rule) and not breakers. MELEE_COOL between slashes.
-function stageMelee(st, eye, f) {
+// o: { reach, arc, hits, cool } for the stab / the charged stab (CFG.STAB_* / HEAVY_*); a slash by default.
+function stageMelee(st, eye, f, o = {}) {
   if (!st.running || st.done || st.qte || activeGun(st) || st.t < (st.meleeAt || 0)) return { swung: false };
-  st.meleeAt = st.t + CFG.MELEE_COOL;
+  st.meleeAt = st.t + (o.cool || CFG.MELEE_COOL);
   st.events.push({ kind: "slash" });
+  const R = o.reach || CFG.MELEE_R, cosA = Math.cos(o.arc || CFG.MELEE_ARC);
   const reach = p => {
     const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z, d = Math.hypot(dx, dy, dz);
-    return d < CFG.MELEE_R && d > 1e-6 && (dx * f.x + dy * f.y + dz * f.z) / d > Math.cos(CFG.MELEE_ARC) ? d : -1;
+    return d < R && d > 1e-6 && (dx * f.x + dy * f.y + dz * f.z) / d > cosA ? d : -1;
   };
   let best = null;
   const take = (d, what, extra) => { if (d >= 0 && (!best || d < best.d)) best = { d, what, ...extra }; };
   (st.drones || []).forEach((dr, i) => { if (dr.alive) take(reach(dr), "drone", { i }); });
   (st.sentries || []).forEach((S, i) => { if (S.alive) take(reach(S.s), "sentry", { i }); });
+  (st.foes || []).forEach((F, i) => { if (F.alive && F.kind !== "grid" && !(F.kind === "shield" && F.shield)) take(reach(foeAt(F)), "foe", { i }); });
   (st.mechs || []).forEach((ms, i) => { if (ms.phase === "fight") mechPlates(st, i).forEach(p => { if (p.live) take(reach(p), "mech", { mech: i, part: p.part, p }); }); });
   if (!best) return { swung: true, hit: null };
   const out = { swung: true, hit: best.what };
   if (best.what === "drone") {
     const dr = st.drones[best.i]; dr.alive = false; focusGain(st, "drone");
     st.events.push({ kind: "droneDown", x: dr.x, y: dr.y, z: dr.z, what: dr.kind }); out.point = { x: dr.x, y: dr.y, z: dr.z };
+  } else if (best.what === "foe") {
+    const r = foeShot(st, { foe: best.i, part: -1 }, {}); out.point = r.point; out.foeHit = r.hit;
   } else if (best.what === "sentry") {
     const S = st.sentries[best.i]; S.alive = false; S.hp = 0; focusGain(st, "sentry");
     st.events.push({ kind: "sentryDown", sentry: best.i, x: S.s.x, y: S.s.y, z: S.s.z }); out.point = { ...S.s };
   } else {
-    const r = mechShot(st, { mech: best.mech, part: best.part, melee: true }, {});
+    const r = mechShot(st, { mech: best.mech, part: best.part, melee: true, meleeHits: o.hits }, {});
     out.mechHit = r.hit; out.point = { x: best.p.x, y: best.p.y, z: best.p.z };
   }
   st.events.push({ kind: "slashHit", what: best.what });
   return out;
+}
+
+// The sword lunge's lock-on (user 2026-12-10: "player momentum lunge with the knife stab a la halo energy sword"): the nearest live
+// target within R of the eye and arc of the look, as a getter (drones and foes move; null once it's down). No side effects.
+function meleeTarget(st, eye, f, R, arc) {
+  const cosA = Math.cos(arc); let best = null;
+  const take = (get, what) => {
+    const p = get(); if (!p) return;
+    const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z, d = Math.hypot(dx, dy, dz);
+    if (d < R && d > 1e-6 && (dx * f.x + dy * f.y + dz * f.z) / d > cosA && (!best || d < best.d)) best = { d, get, what };
+  };
+  (st.drones || []).forEach(dr => take(() => dr.alive ? dr : null, "drone"));
+  (st.sentries || []).forEach(S => take(() => S.alive ? S.s : null, "sentry"));
+  (st.foes || []).forEach(F => { if (F.kind !== "grid") take(() => F.alive && !(F.kind === "shield" && F.shield) ? foeAt(F) : null, "foe"); });
+  (st.mechs || []).forEach((ms, i) => { if (ms.phase === "fight") mechPlates(st, i).forEach(p => { if (p.live) take(() => { const q = ms.phase === "fight" && mechPlates(st, i).find(x => x.part === p.part); return q && q.live ? q : null; }, "mech"); }); });
+  return best;
 }
 
 // Everything that moves and shoots, one tick.
@@ -685,6 +826,7 @@ function enemiesTick(st, pl, dt) {
   checkpointsTick(st, pl);
   sentriesTick(st, pl, dt);
   mechsTick(st, pl, dt);
+  foesTick(st, pl, dt);
   boltsTick(st, pl, dt);
 }
 
@@ -699,6 +841,10 @@ function enemyRay(st, o, d, tMax) {
   });
   (st.mechs || []).forEach((ms, i) => {
     if (ms.phase === "dead") return;
+    const sh = bulwarkShieldT(ms, o, d);                                 // foes.js: the Bulwark's shield stops what hits it
+    if (sh >= 0 && sh < (best ? best.t : tMax)) best = { t: sh, what: "mechBody", mech: i, shield: true };
+    const ct = bulwarkCoreT(ms, o, d);                                   // its core, in the shield's middle: drops it a while
+    if (ct >= 0 && ct < (best ? best.t + 0.6 : tMax)) best = { t: ct, what: "mechCore", mech: i };
     // Its limbs (two capsules each): armour on = a hit on that part; armour off, the bare frame just stops the bullet.
     for (const p of mechPlates(st, i)) for (const [a, b, r] of p.segs) {
       const t = rayCapsule(o, d, a, b, p.live ? r : r * 0.6);

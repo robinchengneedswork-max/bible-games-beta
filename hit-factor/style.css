@@ -274,6 +274,8 @@ body.focus:not(.bullet) #bt b, body.focus:not(.bullet) #bt i { display: none; }
 .ar-tag.dead { opacity: .45; text-decoration: line-through; border-color: #777; }
 .ar-tag.dead::after { background: #777; }
 .ar-tag.done { background: rgba(70, 70, 70, .8); border-color: #999; }
+.ar-tag.claimtag { max-width: 380px; text-align: center; }
+.ar-tag i.claim { display: block; font: italic 15px/1.3 var(--body, sans-serif); color: #fff; margin-bottom: 3px; }
 .ar-tag.lock { color: #ff8a80; border-color: #ff5a4a; background: rgba(60, 10, 8, .85); }
 /* In the box or not, at the bay. */
 #boxind { position: absolute; left: 50%; top: calc(50% + 46px); transform: translateX(-50%); padding: 3px 10px; font: 13px var(--heavy); letter-spacing: 3px;
@@ -329,3 +331,13 @@ body.revive::before { content: ""; position: fixed; inset: 0; background: #000; 
 body.boomflash::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 30; animation: boomflash .7s ease-out forwards;
   background: radial-gradient(ellipse at center, rgba(255, 236, 190, .95), rgba(255, 120, 40, .55) 60%, rgba(255, 60, 20, .3)); mix-blend-mode: screen; }
 @keyframes boomflash { from { opacity: 1; } to { opacity: 0; } }
+
+/* The marksman rifle's scope (sprint "vocab" block 4): a black ring round a clear circle, a fine reticle with a red dot. */
+#scope { position: fixed; inset: 0; pointer-events: none; display: none; z-index: 3;
+  background: radial-gradient(circle at 50% 50%, transparent 0 34vh, rgba(0,0,0,.55) 34.5vh, #000 36vh); }
+#scope::before, #scope::after { content: ""; position: absolute; background: #111; }
+#scope::before { left: 50%; top: 14vh; bottom: 14vh; width: 1px; }
+#scope::after { top: 50%; left: calc(50% - 36vh); right: calc(50% - 36vh); height: 1px; }
+#scope i { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: #ff2a1a; box-shadow: 0 0 6px #ff2a1a; }
+body.scoped #scope { display: block; }
+body.scoped #cross, body.scoped #speedlines { display: none; }

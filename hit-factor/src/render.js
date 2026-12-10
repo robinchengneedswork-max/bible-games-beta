@@ -26,7 +26,8 @@ function initRenderer(canvas) {
   rim.position.set(-1.6, 1.2, -2.4);
   R.vmScene.add(rim);
   const fill = new THREE.DirectionalLight(0xfff2ee, 0.25); fill.position.set(1.5, -0.6, -1); R.vmScene.add(fill);
-  R.vms = { pistol: mergeGun(makePistol(true)), rifle: mergeGun(makeLongGun("rifle", true)), shotgun: mergeGun(makeLongGun("shotgun", true)) };
+  R.vms = { pistol: mergeGun(makePistol(true)), rifle: mergeGun(makeLongGun("rifle", true)), shotgun: mergeGun(makeLongGun("shotgun", true)),
+    revolver: mergeGun(makeLongGun("revolver", true)), marksman: mergeGun(makeLongGun("marksman", true)), smg: mergeGun(makeLongGun("smg", true)) };
   for (const v of Object.values(R.vms)) { v.root.scale.setScalar(0.85); v.root.visible = false; R.vmScene.add(v.root); }
   R.vm = R.vms.pistol;
   R.knife = makeKnife(); R.vmScene.add(R.knife.root);
@@ -356,7 +357,7 @@ function buildScene(course) {
 
   const edgeMat = new THREE.LineBasicMaterial({ color: COL.edge });
   const colours = { plat: COL.white, range: 0xeeeeee, wall: 0xffffff, bar: 0xffffff, block: 0xffffff, berm: COL.grey, table: COL.dark, runwall: 0xdcdcdc, post: 0x4a4a4a, container: 0x9a9a9a, beam: 0x3a3a3a, pit: 0xe4e4e4, ladder: 0x2e2e2e, rig: 0x4a4a4a, gatewall: 0x8c8c8c, cable: 0x2a2a2a, barricade: 0xcdcdcd, divider: 0xdcdcdc,
-    hallwall: 0xd4d4d4, ceiling: 0xbcbcbc, pipe: 0x5e5e5e, crate: 0xb4b4b4, duct: 0x9c9c9c, shelf: 0x464646, lowwall: 0xdcdcdc, catwalk: 0x5a5a5a, stairs: 0x6a6a6a, parapet: 0xcfcfcf };   // indoors + the mech arena (2026-12-05)
+    railplate: 0x4a4a4a, hallwall: 0xd4d4d4, ceiling: 0xbcbcbc, pipe: 0x5e5e5e, crate: 0xb4b4b4, duct: 0x9c9c9c, shelf: 0x464646, lowwall: 0xdcdcdc, catwalk: 0x5a5a5a, stairs: 0x6a6a6a, parapet: 0xcfcfcf, lava: 0x2a1208 };   // indoors + the mech arena (2026-12-05)
   if (course.under != null) underMood(s, course, colours, edgeMat);   // Colossians: the underlevels (dark, grimy, lit by lamps)
   buildCity(s, course, edgeMat);
   // The course's boxes, merged: one mesh per colour (x casts-a-shadow), all their edges in one line set.
@@ -387,7 +388,7 @@ function buildScene(course) {
   }
   for (const b of course.boxes.concat(extra)) {
     if (b.kind === "roof" || b.kind === "prop" || b.kind === "face" || b.vis) continue;   // drawn by buildCity (a face is the building under the roof)
-    if (b.kind === "shutter" || b.kind === "bridge" || b.kind === "mechdoor" || b.kind === "doorshut" || b.kind === "mechentry" || b.kind === "barrier" || b.kind === "booth" || b.kind === "generator") continue;   // (booth, generator: buildInstallation)   // moves: buildGates / buildBridges / buildEnemies
+    if (b.kind === "shutter" || b.kind === "bridge" || b.kind === "mechdoor" || b.kind === "doorshut" || b.kind === "mechentry" || b.kind === "barrier" || b.kind === "booth" || b.kind === "generator" || b.kind === "glass") continue;   // (booth, generator: buildInstallation)   // moves: buildGates / buildBridges / buildEnemies
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
     const g = new THREE.BoxGeometry(sx, sy, sz).toNonIndexed();
     g.translate((b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2);
@@ -485,6 +486,9 @@ function buildScene(course) {
   R.bridges = buildBridges(s, course);
   hallLights(s, course);
   R.fields = buildFields(s, course);   // (textured + see-through: mergeStatic leaves them alone)
+  R.vocab = buildVocab(s, course);
+  R.foeMeshes = buildFoes(s, course);
+  R.halls2 = buildHalls2(s, course);  // foes.js enemies (they move: kept out of the merge by living in groups)     // rails, ziplines, roof fans (their fan blades spin: after the merge)
   mergeStatic(s);
   R.xmas = null;
   if (xmasOn()) addXmas(s, course);   // xmas.js: lights, trees, wreaths, snow (after the merge: they twinkle and fall)
@@ -939,9 +943,11 @@ function renderFrame(pl, st, view, dt) {
     rb.tablePistol.root.visible = !(b === st.bay && st.gun && !st.done);
   });
   updateGates(st, dt);
+  updateVocab(dt);
   updateBridges(st, dt);
   updateDrones(st, dt);
   updateEnemies(st, pl, dt);
+  updateFoes(st, dt);
   updateFields(st.course, dt, view.now || 0);
   tickFx(dt);
 
@@ -951,7 +957,9 @@ function renderFrame(pl, st, view, dt) {
   R.renderer.clear();
   R.renderer.render(R.scene, cam);
   if ((activeGun(st) && !st.done && !view.dead) || knife || BRASS.length || SMOKE.length) {
-    R.vm.root.visible = !!(activeGun(st) && !st.done && !view.dead);
+    const scoped = !!(R.vm.scope && view.ads > 0.85);                     // the marksman rifle: through the scope, no gun drawn
+    if (typeof document !== "undefined") document.body.classList.toggle("scoped", scoped && !!activeGun(st) && activeGun(st).kind === "marksman");
+    R.vm.root.visible = !!(activeGun(st) && !st.done && !view.dead) && !(scoped && activeGun(st).kind === "marksman");
     R.renderer.clearDepth();
     R.renderer.render(R.vmScene, R.vmCamera);
   }
@@ -1063,6 +1071,84 @@ function slatsMesh(sx, sz, h) {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
   return new THREE.Mesh(g, SLAT_MAT.m || (SLAT_MAT.m = new THREE.MeshBasicMaterial({ color: 0x2a2a2a })));
+}
+// Sprint "vocab" (2026-12-09): grind rails (a red pipe - red = "use this", like the marks - hung off crane cables), ziplines
+// (a black cable between two gantries) and roof fans (a big extractor: housing, guard ring, blades that spin, red ring).
+function buildVocab(s, course) {
+  const out = { fans: [] }, up = new THREE.Vector3(0, 1, 0);
+  const rod = (a, b, r, mat) => {
+    const A = new THREE.Vector3(a.x, a.y, a.z), B = new THREE.Vector3(b.x, b.y, b.z), d = B.clone().sub(A), len = d.length();
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 8), mat);
+    m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.normalize());
+    s.add(m); return m;
+  };
+  const railM = new THREE.MeshLambertMaterial({ color: COL.red }), metal = new THREE.MeshLambertMaterial({ color: 0x2c2c2c });
+  // The floor under a point: the highest course box top below it (pit, roof, face) - else the street.
+  const floorUnder = p => {
+    let top = course.streetY != null ? course.streetY : p.y - 40;
+    for (const B of course.boxes) if (p.x > B.min[0] && p.x < B.max[0] && p.z > B.min[2] && p.z < B.max[2] && B.max[1] < p.y - 0.3 && B.max[1] > top) top = B.max[1];
+    return top;
+  };
+  const stanchion = p => {
+    const f = floorUnder(p);
+    rod({ x: p.x, y: f, z: p.z }, { x: p.x, y: p.y - 0.12, z: p.z }, 0.07, metal);
+    const cr = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.08, 0.34), metal); cr.position.set(p.x, p.y - 0.12, p.z); s.add(cr);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.06, 0.5), metal); base.position.set(p.x, f + 0.03, p.z); s.add(base);
+  };
+  for (const L of course.lines || []) {
+    if (L.kind === "rail") {
+      // A pipe on stanchions (sprint "tour", user: "doesn't need ropes hanging to the sky"): a post down to whatever is under
+      // it every ~4.5 m along the run (pit floor, roof, street), a cradle under the pipe, a flange at each join.
+      rod(L.a, L.b, 0.09, railM);
+      if (!L.prev) for (const sx of [-0.35, 0.35]) rod({ x: L.a.x + sx, y: L.a.y - 0.72, z: L.a.z }, { x: L.a.x, y: L.a.y, z: L.a.z }, 0.04, metal);   // its foot on the roof: an A-frame
+      else if (((L.b.x - L.a.x) * (L.prev.b.x - L.prev.a.x) + (L.b.z - L.a.z) * (L.prev.b.z - L.prev.a.z)) / (Math.hypot(L.b.x - L.a.x, L.b.z - L.a.z) * Math.hypot(L.prev.b.x - L.prev.a.x, L.prev.b.z - L.prev.a.z)) < 0.95) { const f = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), railM);   // an elbow
+        f.position.set(L.a.x, L.a.y, L.a.z); s.add(f); }
+      const len = Math.hypot(L.b.x - L.a.x, L.b.y - L.a.y, L.b.z - L.a.z);
+      let from = L.prev ? (L.prev.postAt || 0) - Math.hypot(L.prev.b.x - L.prev.a.x, L.prev.b.y - L.prev.a.y, L.prev.b.z - L.prev.a.z) : -2.5;   // carry the spacing over the join
+      for (let t = from + 4.5; t <= len + (L.next ? 0 : 0.01); t += 4.5) {
+        if (t < 0) continue;
+        const k = Math.min(1, t / len), p = { x: L.a.x + (L.b.x - L.a.x) * k, y: L.a.y + (L.b.y - L.a.y) * k, z: L.a.z + (L.b.z - L.a.z) * k };
+        stanchion(p); from = t;
+      }
+      L.postAt = from;
+      if (!L.next) stanchion(L.b);
+    } else {
+      rod(L.a, L.b, 0.03, metal);
+      for (const e of [L.a, L.b]) {           // the gantry's crossbar the cable hangs from
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.18, 0.18), metal);
+        const d = { x: L.b.x - L.a.x, z: L.b.z - L.a.z };
+        bar.position.set(e.x, e.y + (e === L.a ? 0.5 : 0.55), e.z); bar.rotation.y = Math.atan2(d.x, d.z); s.add(bar);
+        rod({ x: e.x, y: e.y, z: e.z }, { x: e.x, y: bar.position.y, z: e.z }, 0.03, metal);
+      }
+    }
+  }
+  // Skylights: a pale see-through pane with a frame of mullions; gone (and a burst of shards) once it breaks.
+  out.glass = [];
+  const pane = new THREE.MeshLambertMaterial({ color: 0xbfe4f0, transparent: true, opacity: 0.45, depthWrite: false }), frame = new THREE.MeshLambertMaterial({ color: 0x2a2a2a });
+  for (const g of course.glass || []) {
+    const c = g.closed, sx = c.max[0] - c.min[0], sz = c.max[2] - c.min[2], grp = new THREE.Group();
+    grp.position.set((c.min[0] + c.max[0]) / 2, c.max[1] - 0.04, (c.min[2] + c.max[2]) / 2); s.add(grp);
+    grp.add(new THREE.Mesh(new THREE.BoxGeometry(sx, 0.05, sz), pane));
+    for (let i = 0; i <= 4; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, 0.08, 0.08), frame); m.position.z = -sz / 2 + sz * i / 4; grp.add(m); }
+    for (const x of [-sx / 2, 0, sx / 2]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, sz), frame); m.position.x = x; grp.add(m); }
+    out.glass.push({ g, grp, pane: grp.children[0] });
+  }
+  const housing = new THREE.MeshLambertMaterial({ color: 0x3e3e3e }), grill = new THREE.MeshLambertMaterial({ color: 0x1c1c1c });
+  for (const P of course.pads || []) {
+    const g = new THREE.Group(); g.position.set(P.x, P.y, P.z); s.add(g);
+    const h = new THREE.Mesh(new THREE.CylinderGeometry(P.r + 0.25, P.r + 0.35, 0.45, 24, 1, true), housing); h.position.y = 0.22; g.add(h);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(P.r + 0.3, 0.07, 6, 32), railM); ring.rotation.x = Math.PI / 2; ring.position.y = 0.45; g.add(ring);
+    const blades = new THREE.Group(); blades.position.y = 0.28; g.add(blades);
+    for (let i = 0; i < 5; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(P.r * 0.95, 0.03, 0.38), grill); b.position.x = P.r * 0.47; b.rotation.x = 0.35; const arm = new THREE.Group(); arm.rotation.y = i * Math.PI * 2 / 5; arm.add(b); blades.add(arm); }
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.12, 12), railM); hub.position.y = 0.3; g.add(hub);
+    for (let i = 0; i < 6; i++) { const bar = new THREE.Mesh(new THREE.BoxGeometry((P.r + 0.3) * 2, 0.03, 0.04), grill); bar.position.y = 0.44; bar.rotation.y = i * Math.PI / 6; g.add(bar); }
+    out.fans.push(blades);
+  }
+  return out;
+}
+function updateVocab(dt) {
+  for (const b of (R.vocab && R.vocab.fans) || []) b.rotation.y += dt * 14;
+  for (const G of (R.vocab && R.vocab.glass) || []) G.pane.visible = !G.g.broken;
 }
 function buildGates(s, course) {
   return (course.gates || []).map(G => {
@@ -1181,8 +1267,8 @@ function updateGates(st, dt) {
 // (the megacorp, again); security drones are black with a red eye. Meshes are pooled per kind.
 const DRONE_ADS = ["BUY NOW", "TRUST US", "CONSUME", "OBEY", "UPGRADE", "LOOK UP"];
 function makeDrone(kind) {
-  const root = new THREE.Group(), sec = kind === "security";
-  const mat = new THREE.MeshLambertMaterial({ color: sec ? 0x161616 : 0x8d8d8d });
+  const root = new THREE.Group(), hor = kind === "hornet", sec = kind === "security" || hor;   // a hornet: red all over, no ad, a long sting
+  const mat = new THREE.MeshLambertMaterial({ color: hor ? 0xc81e16 : sec ? 0x161616 : 0x8d8d8d });
   root.add(new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.42), mat));
   const rotors = [];
   for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
@@ -1193,6 +1279,11 @@ function makeDrone(kind) {
   }
   const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), new THREE.MeshBasicMaterial({ color: COL.red }));
   eye.position.set(0, -0.04, -0.22); root.add(eye);
+  if (hor) {
+    eye.material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const sting = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.34, 6), new THREE.MeshBasicMaterial({ color: 0x1a1a1a }));
+    sting.rotation.x = -Math.PI / 2; sting.position.set(0, -0.03, -0.38); root.add(sting);
+  }
   if (!sec) {
     const c = document.createElement("canvas"); c.width = 128; c.height = 64;
     const ctx = c.getContext("2d"); ctx.fillStyle = "#d9221a"; ctx.fillRect(0, 0, 128, 64);
@@ -1221,7 +1312,11 @@ function updateDrones(st, dt) {
     m.root.rotation.y = Math.atan2(-d.vx, -d.vz);
     m.root.rotation.x = Math.max(-0.4, Math.min(0.4, -Math.hypot(d.vx, d.vz) * 0.04));
     for (const r of m.rotors) r.rotation.y += dt * 60;
+    if (!m.laser) m.laser = laserMesh(R.scene);
+    m.laser.visible = d.lockAt > 0 && !!d.lockPt;
+    if (m.laser.visible) { beamBetween(m.laser, d, d.lockPt); m.laser.scale.x = m.laser.scale.z = 2.2; }
   }
+  for (const m of R.droneFree) if (m.laser) m.laser.visible = false;
 }
 
 // --------------------------------------------------------------------------------- long guns
@@ -1233,14 +1328,21 @@ function makeLongGun(kind, withHands) {
   const mats = {};
   const mat = c => mats[c] || (mats[c] = gunMat(c));
   const m = (w, h, d, c, x = 0, y = 0, z = 0, parent) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(c)); o.position.set(x, y, z); if (parent) parent.add(o); return o; };
-  const BLK = 0x141414, FRM = 0x1e1e1e, LIT = 0x2e2e2e, RED = 0xd9221a, rifle = kind === "rifle";
+  const BLK = 0x141414, FRM = 0x1e1e1e, LIT = 0x2e2e2e, RED = 0xd9221a;
+  // Sprint "vocab" block 4: the marksman rifle and the SMG are built on the rifle; the revolver on its own short frame.
+  const rifle = kind === "rifle" || kind === "marksman" || kind === "smg", rev = kind === "revolver", smg = kind === "smg", dmr = kind === "marksman";
   const root = new THREE.Group(), gun = new THREE.Group();
   root.add(gun);
   // Receiver, stock, grip.
-  m(0.032, 0.042, 0.2, FRM, 0, 0.012, -0.01, gun);
-  m(0.03, 0.006, 0.2, LIT, 0, 0.036, -0.01, gun);                                  // top rail
-  m(0.026, 0.05, 0.16, rifle ? FRM : 0x2a2a2a, 0, 0.0, 0.17, gun);                 // stock
-  m(0.03, 0.06, 0.02, RED, 0, -0.002, 0.255, gun);                                 // butt pad
+  if (rev) m(0.026, 0.04, 0.09, FRM, 0, 0.014, 0.0, gun);                       // a revolver's short frame (the cylinder sits in front of it)
+  else {
+    m(0.032, 0.042, 0.2, FRM, 0, 0.012, -0.01, gun);
+    m(0.03, 0.006, 0.2, LIT, 0, 0.036, -0.01, gun);                                // top rail
+  }
+  if (!rev) {
+    m(0.026, 0.05, smg ? 0.1 : 0.16, rifle ? FRM : 0x2a2a2a, 0, 0.0, smg ? 0.14 : 0.17, gun);        // stock
+    m(0.03, 0.06, 0.02, RED, 0, -0.002, smg ? 0.195 : 0.255, gun);                                  // butt pad
+  }
   const grip = new THREE.Group(); grip.position.set(0, -0.012, 0.045); grip.rotation.x = -0.3; gun.add(grip);
   m(0.028, 0.09, 0.038, 0x1f1f1f, 0, -0.045, 0, grip);
   const trigger = new THREE.Group(); trigger.position.set(0, -0.012, 0.012); gun.add(trigger);
@@ -1249,11 +1351,42 @@ function makeLongGun(kind, withHands) {
   // Magazine (red base pad): the rifle's long and canted, the shotgun's a short box.
   const mag = new THREE.Group();
   const magP = new THREE.Group(); magP.position.set(0, -0.01, -0.06); if (rifle) magP.rotation.x = 0.18; gun.add(magP);
-  m(0.024, rifle ? 0.11 : 0.075, rifle ? 0.04 : 0.05, 0x2c2c2c, 0, rifle ? -0.055 : -0.038, 0, mag);
-  m(0.03, 0.012, rifle ? 0.046 : 0.056, RED, 0, rifle ? -0.115 : -0.08, 0, mag);
+  if (rev) {                                                                       // the cylinder is the "magazine": it swings out on a reload
+    magP.position.set(0, 0.018, -0.045);
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.045, 6), mat(0x2c2c2c)); cyl.rotation.x = Math.PI / 2; mag.add(cyl);
+    m(0.01, 0.01, 0.046, RED, 0, 0.02, 0, mag);
+  } else {
+    const L = dmr ? 0.07 : smg ? 0.15 : rifle ? 0.11 : 0.075;
+    m(0.024, L, rifle ? 0.04 : 0.05, 0x2c2c2c, 0, -L / 2, 0, mag);
+    m(0.03, 0.012, rifle ? 0.046 : 0.056, RED, 0, -L - 0.005, 0, mag);
+  }
   magP.add(mag);
   let slide, sightY, muzzle, slideZ0, slideK;
-  if (rifle) {
+  if (rev) {
+    m(0.016, 0.016, 0.13, 0x2a2a2a, 0, 0.02, -0.14, gun);                          // barrel
+    m(0.02, 0.008, 0.13, FRM, 0, 0.032, -0.14, gun);                               // top strap / rib
+    m(0.004, 0.012, 0.006, 0xff5a3a, 0, 0.042, -0.2, gun);                         // front post
+    m(0.005, 0.01, 0.008, BLK, -0.007, 0.04, 0.0, gun); m(0.005, 0.01, 0.008, BLK, 0.007, 0.04, 0.0, gun);   // rear notch
+    slide = m(0.01, 0.018, 0.012, LIT, 0, 0.038, 0.02, gun);                       // the hammer (cocks back on a shot)
+    sightY = 0.042; muzzle = new THREE.Vector3(0, 0.02, -0.21); slideZ0 = 0.02; slideK = 0.4;
+  } else if (dmr || smg) {
+    m(0.036, 0.04, dmr ? 0.26 : 0.12, BLK, 0, 0.014, dmr ? -0.24 : -0.17, gun);   // handguard
+    m(dmr ? 0.015 : 0.03, dmr ? 0.015 : 0.03, dmr ? 0.24 : 0.12, 0x2a2a2a, 0, 0.016, dmr ? -0.48 : -0.29, gun);   // barrel / the SMG's can
+    let sy;
+    if (dmr) {                                                                     // a scope: a tube with a lens each end
+      sy = 0.07;
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.16, 12), mat(BLK)); tube.rotation.x = Math.PI / 2; tube.position.set(0, sy, -0.04); gun.add(tube);
+      for (const z of [-0.12, 0.04]) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.03, 12), mat(BLK)); b.rotation.x = Math.PI / 2; b.position.set(0, sy, z); gun.add(b); }
+      m(0.012, 0.02, 0.012, BLK, 0, sy - 0.024, -0.08, gun); m(0.012, 0.02, 0.012, BLK, 0, sy - 0.024, 0.0, gun);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.017, 12), new THREE.MeshBasicMaterial({ color: 0x5a1010, transparent: true, opacity: 0.35, depthWrite: false })); lens.position.set(0, sy, 0.056); gun.add(lens);
+    } else {                                                                       // the SMG: a low red dot
+      sy = 0.06;
+      for (const [w, h, x, y] of [[0.03, 0.004, 0, sy + 0.015], [0.03, 0.004, 0, sy - 0.015], [0.004, 0.03, 0.013, sy], [0.004, 0.03, -0.013, sy]]) m(w, h, 0.03, BLK, x, y, -0.03, gun);
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0028, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a })); dot.position.set(0, sy, -0.045); gun.add(dot);
+    }
+    slide = m(0.01, 0.01, 0.025, LIT, 0.022, 0.022, 0.03, gun);
+    sightY = sy; muzzle = new THREE.Vector3(0, 0.016, dmr ? -0.61 : -0.36); slideZ0 = 0.03; slideK = 1;
+  } else if (rifle) {
     m(0.036, 0.04, 0.2, BLK, 0, 0.014, -0.21, gun);                                // handguard
     for (let i = 0; i < 5; i++) m(0.037, 0.008, 0.016, LIT, 0, 0.014, -0.28 + i * 0.035, gun);
     m(0.013, 0.013, 0.15, 0x2a2a2a, 0, 0.016, -0.38, gun);                         // barrel
@@ -1277,7 +1410,7 @@ function makeLongGun(kind, withHands) {
     m(0.023, 0.003, 0.01, BLK, 0, 0.037, 0.03, gun);
     sightY = 0.045; muzzle = new THREE.Vector3(0, 0.028, -0.47); slideZ0 = -0.2; slideK = 1.6;
   }
-  const out = { root, gun, slide, mag, grip, trigger, sightY, slideZ0, slideK, muzzle, hipZ: -0.42, adsZ: -0.24, kind };
+  const out = { root, gun, slide, mag, grip, trigger, sightY, slideZ0, slideK, muzzle, hipZ: rev ? -0.36 : -0.42, adsZ: rev ? -0.22 : -0.24, kind, scope: dmr };
   if (withHands) {
     const GLV = 0x3b3d40, SLV = 0x24262a, KNK = 0x4a4d52;
     const Rh = new THREE.Group(); grip.add(Rh);                                     // shooting hand round the grip
@@ -1288,7 +1421,7 @@ function makeLongGun(kind, withHands) {
     m(0.062, 0.03, 0.012, RED, 0.03, -0.095, 0.035, Rh).rotation.x = 1.15;
     const index = m(0.011, 0.011, 0.04, GLV, 0.019, -0.006, -0.008, gun);
     // Support hand under the handguard / on the pump (it rides the pump), the forearm off down-left.
-    const S = new THREE.Group(); S.position.set(0, 0, rifle ? -0.22 : 0); (rifle ? gun : slide).add(S);
+    const S = new THREE.Group(); S.position.set(0, rev ? -0.07 : 0, rifle ? -0.22 : rev ? 0.05 : 0); (rifle || rev ? gun : slide).add(S);   // (a revolver: the support hand cups the grip)
     m(0.05, 0.022, 0.08, GLV, 0, -0.03, 0, S);
     m(0.012, 0.045, 0.07, GLV, -0.024, -0.008, 0, S);
     for (let i = 0; i < 4; i++) m(0.012, 0.04, 0.014, KNK, 0.024, -0.005, -0.025 + i * 0.017, S);
@@ -1547,7 +1680,7 @@ function updateFields(course, dt, now) {
 }
 function hallLights(s, course) {   // strip lights under every ceiling (halls, the warehouse)
   const mat = new THREE.MeshBasicMaterial({ color: 0xfbfbf2 });
-  for (const h of course.boxes.filter(b => b.kind === "ceiling")) {
+  for (const h of course.boxes.filter(b => b.kind === "ceiling" && !b.dim)) {
     const lx = h.max[0] - h.min[0], lz = h.max[2] - h.min[2], alongX = lx > lz, len = Math.max(lx, lz), cx = (h.min[0] + h.max[0]) / 2, cz = (h.min[2] + h.max[2]) / 2;
     const wide = Math.min(lx, lz), rows = wide > 20 ? [-7, 0, 7] : [-1.8, 1.8];
     for (let t = -len / 2 + 3; t < len / 2 - 2; t += 5.5) for (const off of rows) {
@@ -1558,6 +1691,144 @@ function hallLights(s, course) {   // strip lights under every ceiling (halls, t
   }
 }
 
+// ---- foes.js (sprint "vocab" block 2). Painted words for TRUE / FALSE plates and shields.
+function wordTex(text, bg, fg) {
+  const c = document.createElement("canvas"); c.width = 256; c.height = 128;
+  const x = c.getContext("2d"); x.fillStyle = bg; x.fillRect(0, 0, 256, 128);
+  x.fillStyle = fg; x.font = "900 58px 'Arial Black', sans-serif"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(text, 128, 68);
+  return new THREE.CanvasTexture(c);
+}
+// Sprint "vocab" block 3: the warehouses' own dressing. Server hall: a dim ceiling, blinking LED strips on the racks, red
+// emergency strips. Foundry: the molten metal (a glowing surface + light) and its heat haze glow.
+function buildHalls2(s, course) {
+  const out = { leds: [] };
+  const ledMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  for (const b of course.boxes.filter(b => b.kind === "shelf" && b.rack)) {
+    const lx = b.max[0] - b.min[0], lz = b.max[2] - b.min[2], alongX = lx > lz, n = Math.floor(Math.max(lx, lz) / 0.35);
+    const g = new THREE.BufferGeometry(), pos = [], col = [];
+    for (const face of [-1, 1]) for (let row = 0; row < 5; row++) for (let k = 0; k < n; k++) {
+      if (Math.random() < 0.45) continue;
+      const t = (k + 0.5) / n, yy = b.min[1] + 0.35 + row * 0.42, c = Math.random() < 0.2 ? [1, 0.15, 0.1] : Math.random() < 0.5 ? [0.2, 1, 0.4] : [0.3, 0.6, 1];
+      const x = alongX ? b.min[0] + lx * t : face < 0 ? b.min[0] - 0.01 : b.max[0] + 0.01, z = alongX ? (face < 0 ? b.min[2] - 0.01 : b.max[2] + 0.01) : b.min[2] + lz * t;
+      const w = 0.05, quad = alongX ? [[x - w, yy - w, z], [x + w, yy - w, z], [x + w, yy + w, z], [x - w, yy + w, z]] : [[x, yy - w, z - w], [x, yy - w, z + w], [x, yy + w, z + w], [x, yy + w, z - w]];
+      for (const i of [0, 1, 2, 0, 2, 3]) { pos.push(...quad[i]); col.push(...c); }
+    }
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
+    const m = new THREE.Mesh(g, ledMat.clone()); m.material.side = THREE.DoubleSide;
+    const grp = new THREE.Group(); grp.add(m); s.add(grp); out.leds.push(m);   // (in a group: mergeStatic would drop the vertex colours)
+  }
+  const red = new THREE.MeshBasicMaterial({ color: 0xff2a1a });
+  for (const h of course.boxes.filter(b => b.kind === "ceiling" && b.dim)) {
+    const lx = h.max[0] - h.min[0], lz = h.max[2] - h.min[2], alongX = lx > lz;
+    for (const off of [-0.42, 0.42]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(alongX ? lx * 0.9 : 0.12, 0.05, alongX ? 0.12 : lz * 0.9), red);
+      m.position.set(alongX ? (h.min[0] + h.max[0]) / 2 : h.min[0] + lx * (0.5 + off), h.min[1] - 0.04, alongX ? h.min[2] + lz * (0.5 + off) : (h.min[2] + h.max[2]) / 2); s.add(m);
+    }
+  }
+  const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a });
+  for (const b of course.boxes.filter(b => b.kind === "lava")) {
+    const lx = b.max[0] - b.min[0], lz = b.max[2] - b.min[2];
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(lx, lz), lavaMat); m.rotation.x = -Math.PI / 2; m.position.set((b.min[0] + b.max[0]) / 2, b.max[1] + 0.02, (b.min[2] + b.max[2]) / 2); s.add(m);
+    const L = new THREE.PointLight(0xff5a1a, 1.6, 22, 1.6); L.position.set((b.min[0] + b.max[0]) / 2, b.max[1] + 1.5, (b.min[2] + b.max[2]) / 2); s.add(L);
+  }
+  return out;
+}
+function buildFoes(s, course) {
+  const dark = new THREE.MeshLambertMaterial({ color: 0x1c1c1c, flatShading: true }), grey = new THREE.MeshLambertMaterial({ color: 0x6a6a6a });
+  const beamM = () => new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
+  const words = ["TRUE", "FALSE"].map(w => ({ live: new THREE.MeshBasicMaterial({ map: wordTex(w, "#d9221a", "#ffffff") }), dead: new THREE.MeshBasicMaterial({ map: wordTex(w, "#2a2a2a", "#555555") }) }));
+  return (course.foes || []).map(f => {
+    const root = new THREE.Group(); s.add(root);
+    const o = { root, kind: f.kind };
+    if (f.kind === "grid") {
+      const ax = Math.abs(f.d.x) > 0.5, mk = (y0, y1) => {
+        const g = new THREE.Group();
+        // Visible from a run (user 2026-12-09: "the lasers are not visible enough"): five thick beams, each with a soft glow round
+        // it, and a red haze filling the band between them, so the band reads as a wall.
+        for (let k = 0; k < 5; k++) {
+          const yy = f.y + y0 + (y1 - y0) * k / 4;
+          const b = new THREE.Mesh(new THREE.BoxGeometry(ax ? 0.07 : f.w, 0.07, ax ? f.w : 0.07), beamM()); b.position.set(f.x, yy, f.z); g.add(b);
+          const gl = new THREE.Mesh(new THREE.BoxGeometry(ax ? 0.22 : f.w, 0.22, ax ? f.w : 0.22), new THREE.MeshBasicMaterial({ color: 0xff3a1a, transparent: true, opacity: 0.22, depthWrite: false, blending: THREE.AdditiveBlending }));
+          gl.position.copy(b.position); g.add(gl);
+        }
+        const haze = new THREE.Mesh(new THREE.PlaneGeometry(f.w, y1 - y0), new THREE.MeshBasicMaterial({ color: 0xff2a1a, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }));
+        haze.position.set(f.x, f.y + (y0 + y1) / 2, f.z); if (ax) haze.rotation.y = Math.PI / 2; g.add(haze);
+        root.add(g); return g;
+      };
+      o.low = mk(0.15, 0.85); o.high = mk(1.1, 2.7);
+      o.plates = f.panels.map((p, k) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(p.w, p.h), words[k].live); m.position.set(p.x, p.y, p.z); m.rotation.y = Math.atan2(p.nx, p.nz); root.add(m); return m; });
+      o.words = words;
+    } else if (f.kind === "shield") {
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 8), dark); root.add(body);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.05, 6, 20), grey); ring.rotation.x = Math.PI / 2; root.add(ring);
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: COL.red })); eye.position.set(0, 0, -0.36); root.add(eye);
+      o.halves = [1, -1].map((sx, k) => {                                          // local +x = your left as you face it: TRUE there
+        const m = new THREE.Mesh(new THREE.CircleGeometry(0.5, 6), words[k].live.clone()); m.material.transparent = true; m.material.opacity = 0.9;
+        m.position.set(sx * 0.42, 0, -0.55); m.rotation.y = Math.PI; root.add(m); return m;   // its face to -z (to you), not mirrored
+      });
+      o.words = words; o.laser = laserMesh(s);
+    } else if (f.kind === "rusher") {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 0.9), dark); body.position.y = 0.6; root.add(body);
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: COL.red })); eye.position.set(0, 0.68, -0.46); root.add(eye);
+      o.legs = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([x, z]) => { const l = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.08), grey); l.position.set(x * 0.3, 0.25, z * 0.35); root.add(l); return l; });
+    } else {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.35, 0.9), dark); root.add(body);
+      const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.6), grey); barrel.position.set(0, -0.2, -0.8); root.add(barrel);
+      for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.03, 12), grey); r.position.set(x * 0.6, 0.15, z * 0.6); root.add(r); }
+      o.glint = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture(), color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 }));
+      o.glint.position.set(0, -0.2, -1.65); o.glint.scale.set(3, 3, 1); root.add(o.glint);
+      // Seen from the roof (user 2026-12-09: "I can't see it. You just shoot the line"): twice the size, red running lights, a
+      // red eye on its front that always glows.
+      root.scale.setScalar(f.kind === "escort" ? 1.25 : 2.1);
+      const red = new THREE.MeshBasicMaterial({ color: COL.red });
+      for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.12), red); l.position.set(x * 0.6, 0.22, z * 0.6); root.add(l); }
+      const eyeM = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.12, 0.04), red); eyeM.position.set(0, 0.02, -0.47); root.add(eyeM);
+      const beacon = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture(), color: 0xff3a2a, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
+      beacon.position.set(0, 0.1, 0); beacon.scale.set(2.4, 2.4, 1); root.add(beacon);
+      o.laser = laserMesh(s);
+    }
+    return o;
+  });
+}
+function updateFoes(st, dt) {
+  if (!R.foeMeshes || !st.foes) return;
+  st.foes.forEach((F, i) => {
+    const o = R.foeMeshes[i];
+    if (!o) return;
+    if (F.kind === "grid") {
+      const band = F.on ? gridBand(st.t) : null;
+      o.low.visible = band === "low"; o.high.visible = band === "high";
+      const lock = st.t < F.lockUntil;
+      o.plates.forEach((m, k) => { m.material = F.on && !F.dead[k] && !lock ? o.words[k].live : o.words[k].dead; });
+      return;
+    }
+    o.root.visible = F.alive;
+    if (o.laser) o.laser.visible = false;
+    if (!F.alive) return;
+    const at = foeAt(F);
+    o.root.position.set(at.x, F.kind === "rusher" ? F.y + Math.abs(Math.sin(F.step * 3)) * 0.06 : at.y, at.z);
+    if (F.kind === "rusher") {
+      if (Math.hypot(F.vx, F.vz) > 0.3) o.root.rotation.y = Math.atan2(-F.vx, -F.vz);
+      o.legs.forEach((l, k) => { l.rotation.x = Math.sin(F.step * 3 + (k % 2) * Math.PI) * 0.6; });
+      return;
+    }
+    if (F.kind === "shield") {
+      o.root.rotation.y = Math.atan2(-F.face.x, -F.face.z);   // its front (local -z, the shield) turned to you (foes.js)
+      o.halves.forEach((m, k) => { m.visible = F.shield; m.material.map = (F.dead[k] ? o.words[k].dead : o.words[k].live).map; });
+    } else if (G.pl) {
+      o.root.lookAt(G.pl.pos.x, at.y, G.pl.pos.z); o.root.rotateY(Math.PI);
+      o.glint.material.opacity = F.charge > 0 || F.lockAt > 0 ? 0.5 + 0.5 * Math.sin(st.t * 30) : 0;
+    }
+    const locked = F.lockAt > 0 && F.lockPt;
+    if (locked || (F.sees && F.aim && F.charge > 0)) {
+      o.laser.visible = true;
+      o.laser.material.opacity = locked ? 1 : 0.25;
+      const to = locked ? F.lockPt : F.aim;
+      beamBetween(o.laser, at, locked ? { x: at.x + (to.x - at.x) * 1.3, y: at.y + (to.y - at.y) * 1.3, z: at.z + (to.z - at.z) * 1.3 } : to);
+      o.laser.scale.x = o.laser.scale.z = locked ? 2.6 : 1;
+    }
+  });
+}
 function beamBetween(mesh, a, b) {
   const from = new THREE.Vector3(a.x, a.y, a.z), to = new THREE.Vector3(b.x, b.y, b.z), len = from.distanceTo(to);
   if (len < 0.01) { mesh.visible = false; return; }
@@ -1626,7 +1897,7 @@ function makeMech(s) {
       upper = bone(K.upper, 0.4, K.armR[0] * 2, K.armR[0] * 1.9, armour);
       lower = bone(K.fore, 0.45, K.armR[1] * 2, K.armR[1] * 2.05, armour, (g, len) => {
         g.add(box(0.95, 0.5, 0.95, dark, len + 0.18));        // the fist
-        if (part === 1) { g.add(box(0.28, 1.6, 0.28, mid, len + 0.4, 0.45)); g.add(box(0.42, 0.5, 0.42, mid, len - 0.3, 0.45)); }   // the gun along the forearm
+        if (part === 1) { const gun = new THREE.Group(); gun.add(box(0.28, 1.6, 0.28, mid, len + 0.4, 0.45)); gun.add(box(0.42, 0.5, 0.42, mid, len - 0.3, 0.45)); g.add(gun); g.userData.gun = gun; }   // the gun along the forearm
       });
     } else {
       upper = bone(K.thigh, 0.5, K.legR[0] * 2, K.legR[0] * 2, armour);
@@ -1636,8 +1907,23 @@ function makeMech(s) {
     const joint = box(0.62, 0.62, 0.62, mid); root.add(joint);     // elbow / knee
     return { upper, lower, end, joint, armour, part };
   });
+  // Sprint "vocab" block 3 variants: the Bulwark's slab shield (its frame: in front, three's -z), hidden unless it has one.
+  const shield = new THREE.Group(), S = BULWARK_SHIELD;
+  // An energy pane (sprint "tour": see the answers through it), a bright frame, and its core in the middle (shoot it).
+  const paneM = new THREE.MeshBasicMaterial({ color: 0xff3a2a, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const pane = new THREE.Mesh(new THREE.PlaneGeometry(2 * S.x, S.y1 - S.y0), paneM); pane.position.set(0, (S.y0 + S.y1) / 2, -(S.z0 + S.z1) / 2); shield.add(pane);
+  const edgeM = new THREE.MeshBasicMaterial({ color: 0xff5a40 }), zc = -(S.z0 + S.z1) / 2;
+  for (const y of [S.y0, S.y1]) shield.add(box(2 * S.x, 0.08, 0.08, edgeM, y, zc));
+  for (const x of [-S.x, S.x]) { const e = box(0.08, S.y1 - S.y0, 0.08, edgeM, (S.y0 + S.y1) / 2, zc); e.position.x = x; shield.add(e); }
+  for (let k = 1; k < 4; k++) shield.add(box(2 * S.x, 0.025, 0.02, paneM, S.y0 + (S.y1 - S.y0) * k / 4, zc));   // scan lines
+  const core = new THREE.Mesh(new THREE.SphereGeometry(BULWARK_CORE.r * 0.8, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffe0d0 }));
+  core.position.set(0, BULWARK_CORE.y, -S.z1); shield.add(core);
+  const coreGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTexture(), color: 0xff4a30, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9 }));
+  coreGlow.position.copy(core.position); coreGlow.scale.set(2.2, 2.2, 1); shield.add(coreGlow);
+  shield.userData = { paneM, core, coreGlow };
+  shield.visible = false; root.add(shield);
   s.add(root);
-  return { root, body, head, pelvis, limbs, visorMat, laser: laserMesh(s), plates: [] };
+  return { root, body, head, pelvis, limbs, visorMat, shield, laser: laserMesh(s), plates: [] };
 }
 const _up3 = new THREE.Vector3(0, 1, 0), _v3a = new THREE.Vector3(), _v3b = new THREE.Vector3();
 // Its frame (x right, y up, z front) -> three's local (x, y, -z).
@@ -1645,10 +1931,18 @@ function poseBone(b, from, to) {
   _v3a.set(from.x, from.y, -from.z); _v3b.set(to.x - from.x, to.y - from.y, -(to.z - from.z));
   const l = _v3b.length() || 1;
   b.g.position.copy(_v3a);
+  b.g.scale.y = l / b.len;                                   // (the Spider's limbs stretch; a mech's bones keep their length)
   b.g.quaternion.setFromUnitVectors(_up3, _v3b.multiplyScalar(1 / l));
 }
 function poseMech(M, ms) {
-  const L = mechRigLocal(ms);
+  const L = mechRigLocal(ms), v = ms.m.variant;
+  if (M.variant !== v) {                                     // once: dress it for its variant
+    M.variant = v;
+    if (v === "spider") { M.body.scale.set(1.5, 0.55, 2.2); M.pelvis.visible = false; M.head.scale.set(1.3, 0.9, 1.3); }
+    const gun = M.limbs[1].lower.g.userData.gun; if (gun) gun.visible = v !== "spider";
+  }
+  M.shield.visible = bulwarkShieldUp(ms);
+  if (M.shield.visible) { const u = M.shield.userData, t = performance.now() / 1000; u.paneM.opacity = 0.13 + 0.05 * Math.sin(t * 7); u.coreGlow.scale.setScalar(1.9 + 0.5 * Math.sin(t * 9)); }
   M.body.position.set(L.chest.x, L.chest.y, -L.chest.z);
   M.body.rotation.x = (ms.staggerK || 0) * 0.35 - (ms.moveK || 0) * 0.08;
   M.head.position.set(L.head.x, L.head.y, -L.head.z);
@@ -1686,16 +1980,18 @@ function buildEnemies(s, course) {
       entry.position.set((e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2);
       entry.visible = false; s.add(entry);
     }
-    let rack = null;
-    if (m.rack) {   // the one-mag rifle up on the gantry, leaning on the wall
-      rack = mergeGun(makeLongGun("rifle", false));
-      rack.mag.visible = true;
-      rack.root.scale.setScalar(1.6);
-      rack.root.position.set(m.rack.x, m.rack.y + 0.45, m.rack.z);
-      rack.root.rotation.set(0, Math.atan2(m.rack.out.z, -m.rack.out.x) , -1.2);
-      s.add(rack.root);
-    }
-    return Object.assign(M, { rack, door, h, rise: m.open ? 1 : 0, entry, eh: m.entryClosed ? m.entryClosed.max[1] - m.entryClosed.min[1] : 0, drop: 0 });
+    // The one-mag guns up on the gantry (and the block), leaning on the wall / lying ready.
+    const racks = mechRacks(m).map(k => {
+      const g = mergeGun(makeLongGun(k.kind || "rifle", false));
+      if (g.mag) g.mag.visible = true;
+      g.root.scale.setScalar(1.6);
+      g.root.position.set(k.x, k.y + 0.45, k.z);
+      g.root.rotation.set(0, Math.atan2(k.out.z, -k.out.x), -1.2);
+      s.add(g.root);
+      return g;
+    });
+    const rack = racks[0] || null;
+    return Object.assign(M, { rack, racks, door, h, rise: m.open ? 1 : 0, entry, eh: m.entryClosed ? m.entryClosed.max[1] - m.entryClosed.min[1] : 0, drop: 0 });
   });
   R.bolts = []; R.boltFree = [];
   R.foeScene = s;
@@ -1785,7 +2081,8 @@ function updateEnemies(st, pl, dt) {
     if (!M) return;
     if (M.apart) M.laser.visible = false;
     M.root.position.set(ms.pos.x, ms.y == null ? m.y : ms.y, ms.pos.z);
-    M.root.rotation.set(ms.phase === "dead" ? Math.min(0.35, (ms.kneel - 1) * 1.4) : 0, ms.yaw, 0);
+    M.root.rotation.order = "YXZ";                       // pitch in its own frame (the Spider on a wall: wallK)
+    M.root.rotation.set((ms.phase === "dead" ? Math.min(0.35, (ms.kneel - 1) * 1.4) : 0) + (ms.wallK || 0) * Math.PI / 2, ms.yaw, (ms.ceilK || 0) * Math.PI);   // (ceilK: hung upside down, enemies.js mechToWorld)
     if (!M.apart) poseMech(M, ms);
     if (ms.phase === "fight" && Math.sign(Math.sin(ms.walk * 2.4)) !== M.lastStep) { M.lastStep = Math.sign(Math.sin(ms.walk * 2.4)); if (Math.hypot(pl.pos.x - ms.pos.x, pl.pos.z - ms.pos.z) < 45) SFX.mechStomp(); }
     M.visorMat.color.setHex(ms.phase === "dead" ? 0x1a1a1a : st.t < ms.stagger ? 0xffffff : COL.red);
@@ -1803,7 +2100,7 @@ function updateEnemies(st, pl, dt) {
       if (mLocked) { const t = ms.lockPt; M.laser.material.opacity = 1; beamBetween(M.laser, mz, { x: mz.x + (t.x - mz.x) * 1.6, y: mz.y + (t.y - mz.y) * 1.6, z: mz.z + (t.z - mz.z) * 1.6 }); M.laser.scale.x = M.laser.scale.z = 2.6; }
       else { M.laser.material.opacity = 0.2 + 0.4 * Math.min(1, 1 - (ms.tell - st.t) / CFG.MECH_TELL); beamBetween(M.laser, mz, { x: pl.pos.x, y: pl.pos.y + pl.h - 0.25, z: pl.pos.z }); M.laser.scale.x = M.laser.scale.z = 1; }
     }
-    if (M.rack) M.rack.root.visible = !ms.rackTaken && ms.phase !== "dead";
+    (M.racks || []).forEach((g, j) => { g.root.visible = !(ms.taken || [])[j] && ms.phase !== "dead"; });
     // Its way in: drops fast when it wakes, rolls back up when it's down.
     if (M.entry) {
       M.drop = m.entryShut ? Math.min(1, M.drop + dt * 6) : Math.max(0, M.drop - dt * 1.2);
@@ -1892,17 +2189,21 @@ function makeKnife() {
   const m = (w, h, d, c, x, y, z, parent) => { const o = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), gunMat(c)); o.position.set(x, y, z); parent.add(o); return o; };
   // The knife hand: a fist round a hilt that runs left-right through it (+x = the pommel, the thumb's side).
   const hand = new THREE.Group(); root.add(hand);
-  m(0.13, 0.028, 0.026, 0x141414, 0.005, 0, 0, hand);                 // hilt
-  m(0.016, 0.036, 0.03, 0x5a5a5a, 0.077, 0, 0, hand);                 // pommel
-  m(0.012, 0.052, 0.036, 0x5a5a5a, -0.063, 0, 0, hand);               // guard
+  // The knife itself (hilt, pommel, guard, blade) in its own group in the fist: it turns in the hand - twirled into the stab's
+  // ice-pick grip (blade down out of the fist, thumb on the pommel), back out for the slashes.
+  const knife = new THREE.Group(); hand.add(knife);
+  m(0.13, 0.028, 0.026, 0x141414, 0.005, 0, 0, knife);                // hilt
+  m(0.016, 0.036, 0.03, 0x5a5a5a, 0.077, 0, 0, knife);                // pommel
+  m(0.012, 0.052, 0.036, 0x5a5a5a, -0.063, 0, 0, knife);              // guard
   m(0.088, 0.07, 0.078, GLV, 0.0, -0.006, 0.012, hand);               // the fist
   for (let i = 0; i < 4; i++) m(0.019, 0.022, 0.016, KNK, -0.031 + i * 0.021, 0.012, -0.03, hand);   // knuckles, forward
   for (let i = 0; i < 4; i++) m(0.019, 0.018, 0.014, KNK, -0.031 + i * 0.021, -0.03, -0.024, hand);  // fingertips curled under
-  m(0.03, 0.02, 0.024, GLV, 0.058, 0.03, 0.0, hand);                  // thumb, capping the pommel
-  m(0.075, 0.075, 0.26, SLV, 0.03, -0.035, 0.15, hand).rotation.set(0.35, -0.25, 0);   // forearm, back and down off screen
-  m(0.078, 0.028, 0.012, 0xd9221a, 0.022, -0.02, 0.03, hand).rotation.set(0.35, -0.25, 0);   // a red cuff
+  const thumb = m(0.03, 0.02, 0.024, GLV, 0.058, 0.03, 0.0, hand);    // thumb: capping the pommel (ice-pick), over the fingers (slashes)
+  // The forearm and its red cuff (user 2026-12-10: "the arm position doesnt connect back to my shoulder anymore"): not fixed to the
+  // fist any more - each frame updateKnife runs it from the wrist back to KNIFE_SHOULDER, whatever way the fist is turned.
+  const arm = m(0.075, 0.075, 1, SLV, 0, 0, 0, root), cuff = m(0.085, 0.085, 0.03, 0xd9221a, 0, 0, 0, root), upper = m(0.085, 0.085, 1, SLV, 0, 0, 0, root);   // (upper: elbow -> shoulder)
   // The blade, out to the left of the guard: steel, a spine, the laser edge along the bottom, a tight glow round the edge only.
-  const blade = new THREE.Group(); blade.position.x = -0.07; hand.add(blade);
+  const blade = new THREE.Group(); blade.position.x = -0.07; knife.add(blade);
   const steel = m(1, 0.03, 0.005, 0x7a7a7a, 0, 0, 0, blade);
   const spine = m(1, 0.006, 0.008, 0x3a3a3a, 0, 0.015, 0, blade);
   const tip = m(0.03, 0.03, 0.005, 0x7a7a7a, 0, -0.004, 0, blade); tip.rotation.z = 0.6;
@@ -1916,12 +2217,21 @@ function makeKnife() {
   for (let i = 0; i < 4; i++) m(0.018, 0.02, 0.016, KNK, -0.028 + i * 0.019, 0.012, -0.04, off);
   m(0.075, 0.075, 0.26, SLV, -0.01, -0.03, 0.15, off).rotation.set(0.4, 0.2, 0);
   m(0.078, 0.028, 0.012, 0xd9221a, -0.006, -0.015, 0.03, off).rotation.set(0.4, 0.2, 0);
-  const trail = new THREE.Mesh(new THREE.RingGeometry(0.22, 0.5, 24, 1, 0, 2.0), new THREE.MeshBasicMaterial({ color: 0xff3b2a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-  trail.position.set(-0.02, -0.02, -0.5); trail.rotation.z = 0.3;
-  root.add(trail);
+  // The slash trail (user 2026-12-10: "a red slash flat on the screen ... like a minecraft swing"): a ribbon swept by the blade
+  // itself - each frame of a swing records where the blade's inner third and its tip are, and the ribbon runs through the last
+  // TRAIL_N of those, hottest at the blade, fading behind. It's in the viewmodel scene in 3D, so it curves away into depth.
+  const TN = 28, tPos = new Float32Array(TN * 2 * 3), tCol = new Float32Array(TN * 2 * 4), tIdx = [];
+  for (let i = 0; i < TN - 1; i++) { const a = i * 2; tIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const tGeo = new THREE.BufferGeometry();
+  tGeo.setAttribute("position", new THREE.BufferAttribute(tPos, 3)); tGeo.setAttribute("color", new THREE.BufferAttribute(tCol, 4)); tGeo.setIndex(tIdx);
+  // (normal blending, RGBA vertex colours: additive red vanishes against the white city)
+  const trail = new THREE.Mesh(tGeo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false }));
+  trail.frustumCulled = false; trail.renderOrder = 3;
+  R.vmScene.add(trail);
   root.visible = false;
   root.scale.setScalar(0.56);
-  const K = { root, hand, off, blade, steel, spine, tip, edge, glow, edgeMat, glowMat, trail, len: 0.2 };
+  const K = { root, hand, knife, off, blade, arm, cuff, upper, thumb, steel, spine, tip, edge, glow, edgeMat, glowMat, trail, len: 0.2, samples: [], TN,
+    pose: { x: 0.13, y: -0.17, z: -0.56, rx: -0.1, ry: 0.35, rz: 0.1 } };
   K.setLen = len => {   // the blade runs from the guard out to the left (-x)
     for (const o of [steel, spine, edge, glow]) { o.scale.x = len; o.position.x = -len / 2; }
     tip.position.x = -len - 0.006;
@@ -1930,44 +2240,208 @@ function makeKnife() {
   return K;
 }
 
+// The knife's slash, in the viewmodel's units (its root is scaled): wind-up s, cut s, total s; the three poses of the arc.
+// (2026-12-10: the blade points forward through the cut - pointing left, a sideways sweep ran along its length, the flat leading;
+// it whips from pointing forward-right to forward-left, so the tip outruns the hand; updateKnife rolls the edge into the motion.)
+// (user 2026-12-10 again: "swings are led by fist with the point trailing": the point is angled the way the swing goes from the
+// start, and turns further that way through the cut, so it whips out ahead of the fist.) a -> m -> b, one set each way.
+// From the user's second clip (2026-12-10): the fist LEADS and the point TRAILS - a drawing cut. Forehand (right to left): cocked on
+// the right rolled palm up, the blade pointing back right; it sweeps left and a little down, the blade dragging behind, and ends low
+// left with the blade standing up to the right. Backhand: from out on the left, palm down, blade pointing left; sweeps right, ends
+// on the right with the blade up to the left. Rotations computed from those blade / palm directions (hand -x = blade, -y = palm).
+const KNIFE_SLASH = { wind: 0.13, cut: 0.06, hold: 0.12, total: 0.5,
+  fore: { a: { x: 0.46, y: -0.14, z: -0.62, rx: 0.0, ry: -0.1, rz: -2.99 }, m: { x: 0.0, y: -0.16, z: -0.86, rx: 0.08, ry: -0.27, rz: -2.51 }, b: { x: -0.34, y: -0.28, z: -0.6, rx: 0.11, ry: 0.0, rz: -2.03 } },
+  back: { a: { x: -0.46, y: -0.2, z: -0.64, rx: 0.0, ry: -0.2, rz: -0.05 }, m: { x: 0.02, y: -0.16, z: -0.86, rx: -0.13, ry: 0.4, rz: -0.56 }, b: { x: 0.36, y: -0.24, z: -0.6, rx: 0.11, ry: 0.0, rz: -1.11 } } };   // up right, point well out to the right
+// Where the knife arm's shoulder is (the knife root's units): low, right, a little behind the eye.
+const KNIFE_SHOULDER = { x: 0.5, y: -0.75, z: 0.15 };
+const KNIFE_TIP = 0.38;   // how far the slashes / rest turn the blade towards straight ahead (rad)
+const KNIFE_ELBOW = { x: 0.12, y: -0.25, z: -0.6 };   // (the charge cock's knuckles are aimed away from it: re-aim KNIFE_STAB.drawn / heavy.back if it moves)   // where the elbow goes cocking the charged stab (in front, right of the fist)
+// The stabs: the 3rd click of the chain, and the charged one (held: drawn back, shaking; let go: a long punch out, the laser out).
+// The blade flips forward out of the front of the fist for these (a punch dagger: in the ice-pick grip, pointing it forward
+// would turn the whole forearm across the view), so the arm stays behind the punch.
+// (2026-12-10, user: "flip the stab around to icepick and do some commando pro kinda stuff"): the knife twirls in the fingers
+// (KNIFE_TWIRL s, a spin and a quarter) into the ice-pick grip, the fist comes up high, then a hammer stab - driven forward and
+// down, the fist pitching over so the point goes in toward the crosshair. Charged: the twirl as you start holding, cocked high.
+const KNIFE_TWIRL = 0.12;
+// From the user's clip (2026-12-10): the stab is an overhand hammer - fist up high on the right, down on a diagonal through the
+// middle (m: the point driving in at the crosshair) and on to a low commando guard (out: forearm across the bottom, fist on the
+// left, palm up, the blade standing up out of it). Charged: cocked in that guard, then a straight punch out to full reach.
+// The stab (same clip): the knife flips into the ice-pick grip, the fist pulls in to a chamber low in the middle, blade straight up,
+// then punches straight out at the crosshair, the point turning forward into the target. Charged: held in the chamber, a longer punch.
+// (Chamber and punch differ by one pitch - rx - so the punch is one clean turn.)
+// Cocking it, the arm crosses the body right to left (user 2026-12-10): the chamber is on the left, fist low, blade up; the punch
+// comes back across and out to the crosshair.
+const KNIFE_STAB = {
+  drawn: { x: -0.2, y: -0.19, z: -0.52, rx: 1.12, ry: 1.03, rz: 2.55 },   // the charge: fist across the body, the blade on a line through (0,0,-0.9) - points at the reticle on screen, not end-on
+  // light.back = the charge cock (user 2026-12-10: "apply the stab animation to the combo end too")
+  light: { wind: 0.17, cut: 0.06, hold: 0.13, total: 0.56, back: { x: -0.2, y: -0.19, z: -0.52, rx: 1.12, ry: 1.03, rz: 2.55 }, out: { x: 0.02, y: -0.07, z: -0.95, rx: 1.82, ry: 0.9, rz: 1.57 } },
+  heavy: { wind: 0.04, cut: 0.07, hold: 0.2, total: 0.62, back: { x: -0.2, y: -0.19, z: -0.52, rx: 1.12, ry: 1.03, rz: 2.55 }, out: { x: 0.02, y: -0.06, z: -1.08, rx: 1.77, ry: 0.84, rz: 1.57 } } };
+// Record where the blade is (inner third + tip, in the viewmodel scene) while it cuts; draw the ribbon through the last ones.
+function knifeTrail(K, now, rec) {
+  const S = K.samples, life = 0.13;
+  if (rec) {
+    K.root.updateMatrixWorld(true);
+    const L = K.len, a = K.blade.localToWorld(new THREE.Vector3(-L * 0.62, -0.016, 0)), b = K.blade.localToWorld(new THREE.Vector3(-L * 1.15, -0.016, 0));
+    const last = S[S.length - 1];
+    if (last && now - last.t < 1 / 240) { last.a = a; last.b = b; }
+    else {
+      // between frames the blade moves a long way: fill in on the arc's chord so the ribbon is a curve, not a fan of planks
+      const n = last ? Math.min(4, Math.floor(last.b.distanceTo(b) / 0.04)) : 0;
+      for (let k = 1; k <= n; k++) { const u = k / (n + 1); S.push({ a: last.a.clone().lerp(a, u), b: last.b.clone().lerp(b, u), t: last.t + (now - last.t) * u }); }
+      S.push({ a, b, t: now });
+    }
+  }
+  while (S.length && now - S[0].t > life) S.shift();
+  while (S.length > K.TN) S.shift();
+  const T = K.trail, pos = T.geometry.attributes.position, col = T.geometry.attributes.color;
+  T.visible = S.length >= 2;
+  if (!T.visible) return;
+  for (let i = 0; i < K.TN; i++) {
+    const s = S[Math.min(i, S.length - 1)], j = i * 2;
+    const f = Math.max(0, 1 - (now - s.t) / life), u = Math.min(i, S.length - 1) / Math.max(1, S.length - 1), k = f * f * (0.35 + 0.65 * u);
+    pos.setXYZ(j, s.a.x, s.a.y, s.a.z); pos.setXYZ(j + 1, s.b.x, s.b.y, s.b.z);
+    col.setXYZW(j, 0.9, 0.08, 0.05, 0.12 * k);                                    // inner edge: barely there
+    col.setXYZW(j + 1, 1.0, 0.16 + 0.5 * u * u, 0.1 + 0.45 * u * u, 0.95 * k);     // the tip's edge: solid red, hot white at the blade
+  }
+  pos.needsUpdate = true; col.needsUpdate = true;
+}
+// Where a knife slash lands in the world: a short bright cut across the thing it hit, slanted the way the blade went.
+function slashMark(p, dir) {
+  if (!p || !R.camera) return;
+  const c = R.camera, toCam = Math.atan2(c.position.x - p.x, c.position.z - p.z);
+  for (const [w, h, col, l] of [[1.5, 0.32, 0xff3020, 0.28], [1.3, 0.05, 0xffffff, 0.34]]) {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: col, transparent: true, side: THREE.DoubleSide, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+    m.position.set(p.x, p.y, p.z); m.rotation.set(0, toCam, -(dir || 1) * 0.6); m.translateZ(0.15);
+    m.renderOrder = 5; R.scene.add(m);
+    R.fx.push({ mesh: m, life: l, age: 0, v: new THREE.Vector3(), spin: new THREE.Vector3(), noFall: true, grow: 1.2 });
+  }
+}
+
 function updateKnife(st, view, dt, pl) {
   const K = R.knife;
   if (!K) return false;
   const now = view.now || 0, kat = !!st.qte || now - (view.kataT || -9) < 1.1;
   const on = (st.running && !st.done && !activeGun(st)) || kat;
   K.root.visible = on;
-  if (!on) return false;
-  K.len += ((kat ? 1.0 : 0.2) - K.len) * Math.min(1, dt * 9);
+  if (!on) { K.trail.visible = false; K.samples.length = 0; return false; }
+  if (view.slashT !== K.lastSlashT) { K.samples.length = 0; K.lastSlashT = view.slashT; K.from = "x" in K.pose ? { x: K.pose.x, y: K.pose.y, z: K.pose.z, rx: K.pose.rx, ry: K.pose.ry, rz: K.pose.rz } : null; }   // (the next move in a combo starts from here)   // a new slash: a new ribbon
+  // A knife move (not the katana's): KNIFE_SLASH / KNIFE_STAB, below. sw = 0..1 through it, -1 when not moving.
+  const mv = view.knifeMove || "slash", stab = mv === "stab" || mv === "heavy", MV = mv === "heavy" ? KNIFE_STAB.heavy : mv === "stab" ? KNIFE_STAB.light : KNIFE_SLASH;
+  const kt = now - (view.slashT || -9) - (kat ? 0 : view.knifeLag || 0), sw = !kat && kt >= 0 && kt < MV.total ? kt / MV.total : -1;
+  const hot = sw >= 0 ? Math.max(0, 1 - Math.abs(kt - MV.wind - MV.cut * 0.5) / (MV.cut * 1.2)) : 0;   // the edge flares through the cut
+  const held = !kat && view.knifeHeld > CFG.MELEE_HOLD * 0.5 ? Math.min(1, view.knifeHeld / CFG.MELEE_CHARGE) : 0;      // charging the stab
+  const reachLen = mv === "heavy" && sw >= 0 ? 0.55 * Math.max(hot, kt < MV.wind + MV.cut + 0.08 ? 1 : 0) : 0;   // the laser shoots out for the charged stab's reach
+  K.len += ((kat ? 1.0 : 0.2 + 0.09 * hot + reachLen + 0.06 * held) - K.len) * Math.min(1, dt * (hot > 0 || held ? 40 : 9));
   K.setLen(K.len);
   K.edgeMat.opacity = 0.9 + Math.sin(now * 30) * 0.07;              // a live hum, but solid
-  K.glowMat.opacity = (kat ? 0.42 : 0.26) + Math.sin(now * 23) * 0.04;
+  K.glowMat.opacity = (kat ? 0.42 : 0.26 + 0.5 * Math.max(hot, held * (0.6 + 0.4 * Math.sin(now * 40)))) + Math.sin(now * 23) * 0.04;
   const c = view.cam, run = Math.min(1, c.move) * (pl && pl.onGround && !pl.sliding ? 1 : 0.25), sp = Math.min(1, (view.speed || 0) / 11);
   const ease = (v, to, rate) => v + (to - v) * Math.min(1, dt * rate);
-  R.mantleK = ease(R.mantleK || 0, pl && (pl.mantle || pl.ladder) ? 1 : 0, 14);
+  R.mantleK = ease(R.mantleK || 0, pl && (pl.mantle || pl.ladder || (pl.line && pl.line.L.kind === "zip")) ? 1 : 0, 14);   // hands up on a zipline too
   const mk = R.mantleK, ph = c.phase, pump = Math.sin(ph) * run * (0.4 + 0.6 * sp);
   // Knife hand: ice-pick grip, near the middle, blade out to the left, edge forward. Katana: raised, the blade up and across.
   let x = kat ? 0.2 : 0.13, y = kat ? -0.12 : -0.17, z = kat ? -0.62 : -0.56, rx = kat ? 0.1 : -0.1, ry = kat ? 0.15 : 0.35, rz = kat ? -0.9 : 0.1;   // (root scaled 0.62: these are in its units)
-  // Slash: a punch across, right to left, then back.
+  // The katana's stroke (the finisher): a punch across, alternating.
   const ts = (now - (view.slashT || -9)) / 0.18, sl = ts >= 0 && ts < 1 ? 1 - (1 - ts) * (1 - ts) : ts >= 1 ? 1 : 0;
-  if (ts >= 0 && ts < 1.7) {
-    const back = ts < 1 ? 0 : Math.min(1, (ts - 1) / 0.7), s = sl * (1 - back);
-    const w = kat ? (view.slashDir || 1) : 1;          // the katana alternates its strokes
-    x -= 0.2 * s * w; z -= 0.08 * s; ry -= 0.7 * s * w; rz += (kat ? 1.6 : 0.35) * s * w; y += 0.02 * s;
+  if (kat && ts >= 0 && ts < 1.7) {
+    const back = ts < 1 ? 0 : Math.min(1, (ts - 1) / 0.7), s = sl * (1 - back), w = view.slashDir || 1;
+    x -= 0.2 * s * w; z -= 0.08 * s; ry -= 0.7 * s * w; rz += 1.6 * s * w; y += 0.02 * s;
   }
+  // The knife's slash: cocked back, then a fast arc out through the arm's reach and across (forehand: high right -> low left;
+  // the next click comes back the other way, a backhand), then home. The arc bows out into depth, so it reads as a cut, not a wave.
+  // Poses blend position linearly and turn the SHORT way round (quaternion slerp): a straight lerp of Euler angles flails when two
+  // poses sit on different sides of an angle wrap (the stab's chamber -> punch did).
+  const qOf = p => new THREE.Quaternion().setFromEuler(new THREE.Euler(p.rx, p.ry, p.rz, "XYZ"));
+  const lerpP = (P, Q, u) => {
+    const q = qOf(P).slerp(qOf(Q), u), e = new THREE.Euler().setFromQuaternion(q, "XYZ");
+    return { x: P.x + (Q.x - P.x) * u, y: P.y + (Q.y - P.y) * u, z: P.z + (Q.z - P.z) * u, rx: e.x, ry: e.y, rz: e.z };
+  };
+  // Every move (user 2026-12-10: "timing to sell impact and the holds as follow through"): from wherever the hand is (a combo never
+  // goes home in between) an eased wind-up to the cock A; a snap A -> B (through M for a slash) in `cut`; a hold on the follow-through
+  // - B, drifting on a touch past it and settling back; then home.
+  if (sw >= 0) {
+    const S = MV, rest = { x, y, z, rx, ry, rz }, from = K.from || (mv === "heavy" ? KNIFE_STAB.drawn : rest);
+    const P3 = stab ? null : (view.slashDir || 1) > 0 ? S.fore : S.back, A = stab ? S.back : P3.a, B = stab ? S.out : P3.b, M = stab ? null : P3.m;
+    const t1 = S.wind, t2 = t1 + S.cut, t3 = t2 + S.hold;
+    let p;
+    if (kt < t1) { const u = kt / t1; p = lerpP(from, A, u * u * (3 - 2 * u)); }
+    else if (kt < t2) {
+      const u = (kt - t1) / S.cut, e = 1 - (1 - u) ** 3;                                         // the snap: fast out, no ease in
+      if (M) { p = {}; for (const k in A) { const c = 2 * M[k] - (A[k] + B[k]) / 2; p[k] = (1 - e) * (1 - e) * A[k] + 2 * (1 - e) * e * c + e * e * B[k]; } }
+      else p = lerpP(A, B, e);
+    } else if (kt < t3) { const h = (kt - t2) / S.hold, o = 0.06 * Math.sin(Math.PI * Math.min(1, h * 1.6)) * (1 - h); p = lerpP(B, A, -o); }   // follow-through
+    else { const u = Math.min(1, (kt - t3) / (S.total - t3)); p = lerpP(B, rest, u * u * (3 - 2 * u)); }   // home
+    ({ x, y, z, rx, ry, rz } = p);
+  }
+  if (held > 0) {                                                                             // charging: wins over a move in progress                                                                  // charging: drawn back, point forward, shaking
+    const p = lerpP({ x, y, z, rx, ry, rz }, KNIFE_STAB.drawn, Math.min(1, (view.knifeHeld - CFG.MELEE_HOLD * 0.5) / 0.12));
+    const j = held * held * 0.006; ({ x, y, z, rx, ry, rz } = p); x += (Math.random() - 0.5) * j; y += (Math.random() - 0.5) * j;
+  }
+  // Tip the blade forwards (user 2026-12-10: "in general tip the blade more forwards in all the animations"): the slashes and the
+  // rest pose turn the blade KNIFE_TIP towards straight ahead (stabs and the charge already point that way).
+  if (!kat && !(held > 0) && !(sw >= 0 && (mv === "stab" || mv === "heavy"))) {
+    const q = qOf({ rx, ry, rz }), d = new THREE.Vector3(-1, 0, 0).applyQuaternion(q), f = new THREE.Vector3(0, 0, -1), ax = d.clone().cross(f);
+    if (ax.lengthSq() > 1e-6) {
+      q.premultiply(new THREE.Quaternion().setFromAxisAngle(ax.normalize(), Math.min(KNIFE_TIP, d.angleTo(f))));
+      const e = new THREE.Euler().setFromQuaternion(q, "XYZ"); rx = e.x; ry = e.y; rz = e.z;
+    }
+  }
+  // Smooth it out (no snap when a new slash starts mid-recovery), but quick enough to keep the cut sharp.
+  { const P = K.pose, a = Math.min(1, dt * (sw >= 0 ? (kt >= MV.wind - 0.01 && kt < MV.wind + MV.cut + 0.02 ? 90 : 40) : 22)); if (!P.q) P.q = qOf({ rx, ry, rz });
+    for (const [k, v] of Object.entries({ x, y, z })) P[k] = P[k] == null ? v : P[k] + (v - P[k]) * a;
+    P.q.slerp(qOf({ rx, ry, rz }), a); const e = new THREE.Euler().setFromQuaternion(P.q, "XYZ"); P.rx = e.x; P.ry = e.y; P.rz = e.z;
+    ({ x, y, z, rx, ry, rz } = P); }
   // Running: the arms pump against each other (bigger at a sprint); mantling: both up and forward to the ledge.
   y += pump * 0.07 - Math.abs(Math.sin(ph)) * 0.018 * run; z += -pump * 0.07; rx += pump * 0.35;
   x += c.sway.x * 1.6; y += (c.sway.y + c.dip * 0.35) * 1.6;
   y += mk * 0.2; z -= mk * 0.18; rx += mk * 0.9;
   K.hand.position.set(x, y, z);
   K.hand.rotation.set(rx, ry, rz);
+  // The forearm: from the wrist (just behind the fist) to the shoulder, off screen low right.
+  {
+    K.root.updateMatrixWorld(true);
+    const w = K.root.worldToLocal(K.hand.localToWorld(new THREE.Vector3(0.02, -0.03, 0.05))), S = new THREE.Vector3(KNIFE_SHOULDER.x, KNIFE_SHOULDER.y + mk * 0.25, KNIFE_SHOULDER.z);
+    const v = S.clone().sub(w), L = v.length(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), v.clone().normalize());
+    // The elbow: on the straight line wrist -> shoulder (the arm looks as it always did), except cocking the charged stab, when it
+    // comes forward and right of the fist - the arm folded across the body, elbow first at the target (user 2026-12-10).
+    K.elbowK = ease(K.elbowK || 0, held > 0 || ((mv === "heavy" || mv === "stab") && sw >= 0 && kt < MV.wind) ? 1 : 0, held > 0 ? 12 : 18);
+    const E = w.clone().addScaledVector(v, 0.45).lerp(new THREE.Vector3(KNIFE_ELBOW.x, KNIFE_ELBOW.y, KNIFE_ELBOW.z), K.elbowK);
+    const fa = E.clone().sub(w), fl = fa.length(), fq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), fa.clone().normalize());
+    const ua = S.clone().sub(E), ul = ua.length(), uq = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), ua.clone().normalize());
+    K.arm.position.copy(w).addScaledVector(fa, 0.5); K.arm.quaternion.copy(fq); K.arm.scale.set(1, 1, fl + 0.05);
+    K.upper.position.copy(E).addScaledVector(ua, 0.5); K.upper.quaternion.copy(uq); K.upper.scale.set(1, 1, ul + 0.05);
+    K.cuff.position.copy(w).addScaledVector(fa, 0.03 / fl); K.cuff.quaternion.copy(fq);
+  }
+  // The edge leads (user 2026-12-10: "swung along the flat edge instead of the cutty bit"): roll the blade about its own length so
+  // its edge faces the way the tip is actually moving (measured frame to frame); back to edge-forward at rest / in a stab.
+  {
+    K.root.updateMatrixWorld(true);
+    const tip = K.blade.localToWorld(new THREE.Vector3(-K.len, 0, 0)), prev = K.prevTip;
+    let want = 0;
+    if (prev && sw >= 0 && !stab && !kat) {
+      const v = tip.clone().sub(prev), q = new THREE.Quaternion(); K.knife.getWorldQuaternion(q); v.applyQuaternion(q.invert());
+      if (Math.hypot(v.y, v.z) > 0.002) want = Math.atan2(-v.z, -v.y);                     // edge (0,-1,0) turned by want about x -> along (v.y, v.z)
+      else want = K.blade.rotation.x;
+    }
+    // stabs / the charge: the blade swung forward out of the fist (YXZ: the roll stays about the blade's own length)
+    K.blade.rotation.order = "YXZ";
+    K.stabK = (K.stabK || 0) + ((!kat && ((sw >= 0 && stab) || held > 0) ? 1 : 0) - (K.stabK || 0)) * Math.min(1, dt * 30);
+    // the twirl: a light stab's wind-up, or the first moments of a charge (KNIFE_TWIRL s, eased out)
+    const tw = !kat && sw >= 0 && mv === "stab" && kt < KNIFE_TWIRL ? kt / KNIFE_TWIRL : held > 0 && view.knifeHeld < CFG.MELEE_HOLD * 0.5 + KNIFE_TWIRL ? (view.knifeHeld - CFG.MELEE_HOLD * 0.5) / KNIFE_TWIRL : 1;
+    K.knife.rotation.z = (tw < 1 ? -2 * Math.PI * (1 - (1 - Math.max(0, tw)) ** 2) + 2 * Math.PI : 0);   // (+ a full turn, unwinding as it lands)
+    // the thumb: over the fingers by the guard for the slashes, capping the pommel in the ice-pick grip
+    K.thumb.position.set(-0.034 + 0.092 * K.stabK, -0.008 + 0.038 * K.stabK, -0.046 * (1 - K.stabK));   // slashes: across the front of the curled fingers at the blade end
+    let d = want - K.blade.rotation.x; d = Math.atan2(Math.sin(d), Math.cos(d));
+    K.blade.rotation.x += d * Math.min(1, dt * (sw >= 0 ? 45 : 12));
+    K.prevTip = tip;
+  }
   // The other hand: out of view at rest (low left), up with the stride when running, both hands up for a mantle.
   const show = Math.max(run * (0.5 + 0.5 * sp), mk);
   let ox = -0.3 + 0.06 * mk, oy = -0.5 + 0.24 * show - pump * 0.09 + 0.18 * mk, oz = -0.56 + pump * 0.09 - 0.15 * mk;
   K.off.position.set(ox + c.sway.x * 1.6, oy + (c.sway.y + c.dip * 0.35) * 1.6, oz);
   K.off.rotation.set(-0.2 - pump * 0.4 + mk * 1.0, -0.3, 0.25);
   K.off.visible = !kat && show > 0.02;
-  K.trail.material.opacity = ts >= 0 && ts < 1.2 ? 0.4 * (1 - ts / 1.2) : 0;
-  K.trail.rotation.z = 0.3 + sl * 0.5;
+  knifeTrail(K, now, sw >= 0 && kt > MV.wind * 0.6 && kt < MV.wind + MV.cut + 0.03);
   return true;
 }
 

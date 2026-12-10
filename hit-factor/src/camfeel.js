@@ -28,6 +28,8 @@ function camEvent(c, e, power = 0) {
   if (e === "dropslide") { c.dipV -= 1.2; c.fovPunch = 11; }   // a drop turned into speed: hits harder
   if (e === "wallrun") c.fovPunch = 6;
   if (e === "vault" || e === "mantle") c.dipV -= 1.2;
+  if (e === "slash") { c.roll += 0.035 * power; c.fovPunch += 2.5; c.dipV -= 0.25; }   // the knife: the head leans into the cut (power = its way)
+  if (e === "lunge") { c.fovPunch += 6; c.dipV -= 0.4; }
   if (e === "shot") { c.dipV -= 0.18; c.fovPunch -= 1.2; }        // the head takes the shot
 }
 

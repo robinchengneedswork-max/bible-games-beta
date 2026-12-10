@@ -14,7 +14,7 @@
 function createPlayer(spawn) {
   return { pos: { x: spawn.x, y: spawn.y, z: spawn.z }, vel: { x: 0, y: 0, z: 0 }, yaw: spawn.yaw || 0, pitch: 0,
     h: CFG.STAND_H, onGround: false, sliding: false, crouched: false, slideCd: 0, coyote: 0, jumpBuf: 0, wall: null, lastWall: null, climb: null, bump: null, turnTo: null,
-    mantle: null, ladder: null, rung: 0, lastPlat: null, landed: 0, events: [] };
+    mantle: null, ladder: null, line: null, rung: 0, lastPlat: null, landed: 0, events: [] };
 }
 
 const forwardOf = yaw => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) });
@@ -70,6 +70,9 @@ function stepPlayer(pl, input, boxes, dt) {
 
   // On a ladder: up and down it, nothing else. Off the top = a mantle onto the roof.
   if (pl.ladder) { climbLadder(pl, input, dt); return; }
+  // On a rail or a zipline: carried along it (rideLine). Catching one: lineCatch, falling onto a rail / jumping into a cable.
+  if (pl.line) { rideLine(pl, dt); return; }
+  if (!pl.onGround && lineCatch(pl, boxes.lines)) { rideLine(pl, dt); return; }
   if (input.use) {
     const L = ladderInReach(pl, boxes.ladders);
     if (L) {
@@ -209,6 +212,20 @@ function stepPlayer(pl, input, boxes, dt) {
     pl.events.push("jump");
   }
 
+  // A skylight gives under you (world.js sky): out of the world, and you drop.
+  if (pl.onGround) for (const g of boxes) {
+    if (!g.glass || g.broken || Math.abs(pl.pos.y - g.max[1]) > 0.03) continue;
+    if (pl.pos.x + CFG.HALF > g.min[0] && pl.pos.x - CFG.HALF < g.max[0] && pl.pos.z + CFG.HALF > g.min[2] && pl.pos.z - CFG.HALF < g.max[2]) {
+      g.broken = true; g.min = [g.min[0], -1e4, g.min[2]]; g.max = [g.max[0], -1e4 + 0.01, g.max[2]];
+      pl.onGround = false; pl.events.push("glass");
+    }
+  }
+  // A roof fan under you: thrown up (keeps your run).
+  for (const P of boxes.pads || []) {
+    if (pl.vel.y < P.v * 0.5 && pl.pos.y > P.y - 0.05 && pl.pos.y < P.y + 0.9 && Math.hypot(pl.pos.x - P.x, pl.pos.z - P.z) < P.r) {
+      pl.vel.y = P.v; pl.onGround = false; pl.coyote = 0; pl.sliding = false; pl.climbOk = true; pl.events.push("pad");
+    }
+  }
   pl.groundT = pl.onGround ? (pl.groundT || 0) + dt : 0;
   if (pl.onGround && pl.groundT > 0.15) pl.hops = 0;
   if (pl.onGround) {
@@ -290,6 +307,72 @@ function climbLadder(pl, input, dt) {
     pl.vel = { x: 0, y: 0, z: 0 };
     pl.events.push("mantle");
   }
+}
+
+// Rails and ziplines (sprint "vocab", 2026-12-09). A line runs a -> b; t = metres along it, s = speed along it (signed).
+// A rail: you land on it from above (falling, feet just over it, across it within RAIL_CATCH) and ride it on your feet.
+// A zipline: airborne with your hands (feet + ZIP_HANG) at the cable, you hang under it; it only runs downhill.
+// Riding: gravity's pull along the slope, LINE_MAX at most; off either end you fly on with that speed; Space jumps off.
+function lineFrame(L) {
+  const dx = L.b.x - L.a.x, dy = L.b.y - L.a.y, dz = L.b.z - L.a.z, len = Math.hypot(dx, dy, dz);
+  return { len, u: { x: dx / len, y: dy / len, z: dz / len } };
+}
+function lineCatch(pl, lines) {
+  for (const L of lines || []) {
+    const { len, u } = lineFrame(L), hz = Math.hypot(u.x, u.z);
+    // the closest point in plan (horizontal) to the player
+    const tt = ((pl.pos.x - L.a.x) * u.x + (pl.pos.z - L.a.z) * u.z) / (hz * hz);   // metres along the line under the player
+    if (tt < (L.prev ? 0 : 0.3) || tt > len - (L.next ? 0 : 0.6)) continue;   // a joined run (pipe bends): catch it anywhere along
+    const q = { x: L.a.x + u.x * tt, y: L.a.y + u.y * tt, z: L.a.z + u.z * tt };
+    const across = Math.hypot(pl.pos.x - q.x, pl.pos.z - q.z);
+    if (L.kind === "rail") {
+      if (across > CFG.RAIL_CATCH || pl.vel.y > 0.5 || pl.pos.y < q.y - 0.12 || pl.pos.y > q.y + 0.5) continue;
+    } else {
+      if (across > 0.75 || Math.abs(pl.pos.y + CFG.ZIP_HANG - q.y) > CFG.ZIP_CATCH) continue;
+    }
+    let s = pl.vel.x * u.x + pl.vel.y * u.y + pl.vel.z * u.z;
+    if (L.kind === "zip") s = Math.max(s, 4);                                  // a cable only runs downhill (a -> b)
+    else if (Math.abs(s) < CFG.RAIL_MIN) s = (s < 0 ? -1 : 1) * CFG.RAIL_MIN;
+    pl.line = { L, t: tt, s, len, u };
+    pl.wall = null; pl.sliding = false; pl.mantle = null; pl.climb = null; pl.onGround = false;
+    pl.h = CFG.STAND_H;
+    pl.events.push(L.kind === "rail" ? "railOn" : "zipOn");
+    return true;
+  }
+  return false;
+}
+function rideLine(pl, dt) {
+  const R = pl.line;
+  R.s += -CFG.GRAVITY * R.u.y * dt * (R.L.kind === "zip" ? 0.9 : 0.6);
+  R.s = Math.max(-CFG.LINE_MAX, Math.min(CFG.LINE_MAX, R.s));
+  if (R.L.kind === "zip") R.s = Math.max(R.s, 4);
+  R.t += R.s * dt;
+  // Pipes in runs (sprint "tour", user 2026-12-09: "curves and corners"): a line's next / prev carries you on round a bend;
+  // a sharp elbow costs a little speed. The view does NOT turn with it (user 2026-12-10: "pipe needs to not turn you (aiming is
+  // too hard)").
+  for (let k = 0; k < 4; k++) {
+    const N = R.t > R.len ? R.L.next : R.t < 0 ? R.L.prev : null;
+    if (!N) break;
+    const f = lineFrame(N), fwd = R.t > R.len, c = R.u.x * f.u.x + R.u.y * f.u.y + R.u.z * f.u.z;
+    R.t = fwd ? R.t - R.len : R.t + f.len;
+    if (c < 0.8) R.s *= 0.9;
+    R.L = N; R.u = f.u; R.len = f.len;
+  }
+  const { L, u } = R;
+  const off = R.t < 0 || R.t > R.len;
+  const t = Math.max(0, Math.min(R.len, R.t));
+  const hang = L.kind === "zip" ? -CFG.ZIP_HANG : 0.02;
+  pl.pos = { x: L.a.x + u.x * t, y: L.a.y + u.y * t + hang, z: L.a.z + u.z * t };
+  pl.vel = { x: u.x * R.s, y: u.y * R.s, z: u.z * R.s };
+  pl.onGround = false;
+  if (pl.jumpBuf > 0) {                          // jump off: the speed you had, plus a jump
+    pl.jumpBuf = 0; pl.line = null;
+    pl.vel.y = Math.max(pl.vel.y, 0) + CFG.JUMP_V * (L.kind === "zip" ? 0.6 : 1);
+    pl.climbOk = false;
+    pl.events.push("jump");
+    return;
+  }
+  if (off) { pl.line = null; pl.events.push("lineOff"); }
 }
 
 // Quake's PM_Accelerate: gain accel x wishSpeed per second along the wish direction, until the speed
@@ -378,6 +461,7 @@ function respawn(pl, fallback) {
   pl.mantle = null;
   pl.wall = null;
   pl.ladder = null;
+  pl.line = null;
   pl.events.push("respawn");
 }
 

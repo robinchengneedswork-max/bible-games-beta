@@ -132,8 +132,18 @@ function arUpdate(st, pl) {
   });
   // The gantry rifle, till it's taken.
   (st.mechs || []).forEach((ms, i) => {
-    const k = ms.m.rack;
-    if (k && !ms.rackTaken && ms.phase !== "dead") arTag("r" + i, { x: k.x, y: k.y + 0.55, z: k.z }, null, typeof G !== "undefined" && G.tutorial ? "RIFLE <small>1 MAG</small>" : "RIFLE", "live");
+    mechRacks(ms.m).forEach((k, j) => {
+      const name = (k.kind || "rifle").toUpperCase();
+      if (!(ms.taken || [])[j] && ms.phase !== "dead") arTag("r" + i + "_" + j, { x: k.x, y: k.y + 0.55, z: k.z }, null, typeof G !== "undefined" && G.tutorial ? name + " <small>1 MAG</small>" : name, "live");
+    });
+  });
+  // foes.js: a grid's claim plates and a shield drone's halves (TRUE / FALSE), the claim over them.
+  (st.foes || []).forEach((F, i) => {
+    if (!F.q || (F.kind === "grid" ? !F.on : !F.alive || !F.shield)) return;
+    const at = F.kind === "grid" ? F.f.sign : foeAt(F);
+    if (Math.hypot(pl.pos.x - at.x, pl.pos.z - at.z) > 40) return;
+    const lock = F.kind === "grid" && st.t < F.lockUntil;
+    arTag("f" + i, { x: at.x, y: at.y + (F.kind === "grid" ? 0.2 : 0.9), z: at.z }, null, lock ? "LOCKED " + Math.ceil(F.lockUntil - st.t) : "<i class=\"claim\">" + arEsc(F.q.prompt) + "</i>" + arEsc(F.q.claim) + " <small>true or false?</small>", lock ? "lock claimtag" : "live claimtag");   // the verse + the claim (user 2026-12-09: "the claim doesn't exist")
   });
   // A hall's doors.
   (course.choices || []).forEach((ch, ci) => {

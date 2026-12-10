@@ -16,7 +16,7 @@ const gunRounds = g => (g.chamber ? 1 : 0) + (g.mag || 0);
 function startDrill(g, kind, list, rng, now) {
   const order = list.items.map((text, idx) => ({ text, idx }));
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
-  g.drill = { kind, list, layout: order, pos: 0, steps: kind === "ready" ? READY_STEPS : RELOAD_STEPS, fumbles: 0, started: now };
+  g.drill = { kind, list, layout: order, pos: 0, steps: (g.spec && g.spec.steps && g.spec.steps[kind]) || (kind === "ready" ? READY_STEPS : RELOAD_STEPS), fumbles: 0, started: now };
 }
 
 // Key 1-3 during a drill. Returns "step" | "done" | "fumble" | "ignored".
@@ -45,6 +45,7 @@ function gunPick(g, slot, now) {
     if (step === 0) g.mag = null;                                         // drop the empty
     if (step === 1) g.mag = gunCap(g);                                    // fresh magazine
     if (step === 2 && !g.chamber) { g.chamber = true; g.mag--; g.slideBack = false; }   // slide release (a reload with one up the pipe keeps it)
+    if (step === 2 && g.kind === "revolver") g.slideBack = false;          // (a revolver: no slide; the cylinder closes)
   }
   g.anim = { kind: d.steps[step], t: now };
   d.pos++;

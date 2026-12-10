@@ -15,6 +15,7 @@
 // nothing else moves), never the same kind three bays running. Written onto course.positions[i].gun (render's
 // table models read it; main.js calls this before building the scene).
 function assignBayGuns(course, seed) {
+  if (course.guns) { course.positions.forEach((p, i) => { p.gun = course.guns[i] || "pistol"; }); return course.guns; }   // a script's own (the Dev tour)
   const r = mulberry((seed >>> 0) ^ 0x7f4a7c15), kinds = ["rifle", "shotgun", "pistol"];
   course.positions.forEach((p, i) => {
     if (i === 0) { p.gun = "pistol"; return; }
@@ -252,6 +253,8 @@ function stageRay(st, o, d) {
   if (dr) best = dr;
   const er = enemyRay(st, o, d, best.t);
   if (er) best = er;
+  const fr = foeRay(st, o, d, best.t);
+  if (fr) best = fr;
   if (best.what !== "none") best.point = { x: o.x + d.x * best.t, y: o.y + d.y * best.t, z: o.z + d.z * best.t };
   return best;
 }
@@ -279,6 +282,29 @@ function magnetRay(st, o, d, angle) {
   return best && best.r;
 }
 
+// The shotgun's spread (user 2026-12-10: "it just blows up whatever it shoots ... you don't have to aim as hard"): if the
+// middle of the pattern doesn't hit an enemy, the pellets round it can (two rings, SHOTGUN_CONE rad; inner ring first), out
+// to SHOTGUN_REACH m. Only things that die to it: sentries, drones, the plain foes, the Bulwark's shield and core - never an
+// answer (a mech's plate, a shield drone's True/False, bay steel), which you still have to pick.
+const shotgunWants = r => r.what === "sentry" || r.what === "drone" || r.what === "mechCore" || (r.what === "mechBody" && r.shield) || (r.what === "foe" && !(r.part >= 0));
+function shotgunSpread(st, o, d, r) {
+  if (shotgunWants(r) || !(r.what === "none" || r.what === "box" || r.what === "mechBody")) return r;   // a hit on an answer stays put
+  const up = Math.abs(d.y) < 0.95 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+  const cr = (a, b) => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+  const nz = v => { const l = Math.hypot(v.x, v.y, v.z); return { x: v.x / l, y: v.y / l, z: v.z / l }; };
+  const u = nz(cr(d, up)), w = cr(u, d);
+  for (const [ang, n] of [[CFG.SHOTGUN_CONE * 0.5, 6], [CFG.SHOTGUN_CONE, 10]]) {
+    let best = null;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2, c = Math.cos(a) * ang, s = Math.sin(a) * ang;
+      const p = stageRay(st, o, nz({ x: d.x + u.x * c + w.x * s, y: d.y + u.y * c + w.y * s, z: d.z + u.z * c + w.z * s }));
+      if (shotgunWants(p) && p.t <= CFG.SHOTGUN_REACH && (!best || p.t < best.t)) best = p;
+    }
+    if (best) return best;
+  }
+  return r;
+}
+
 // The trigger pulled with the ray the bullet flies along. opts.inBox: are the shooter's feet in the
 // shooting box (hits only count from there); opts.magnet: the magnetism angle.
 // Returns { fired, hit: "right" | "wrong" | "dead" | "outside" | "box" | "none", plate, point, magnet }.
@@ -290,13 +316,20 @@ function stageShot(st, o, d, opts = {}) {
   st.events.push({ kind: f });
   if (f !== "fired") return { fired: false, result: f };
   let r = stageRay(st, o, d);
-  if (r.what !== "plate" && r.what !== "panel" && r.what !== "tf" && r.what !== "lamp" && r.what !== "drone" && !/^(sentry|mech)/.test(r.what) && opts.magnet && st.gun) r = magnetRay(st, o, d, opts.magnet) || r;
+  const shotgun = !!(gun.spec && gun.spec.name === "shotgun");
+  if (shotgun) r = shotgunSpread(st, o, d, r);
+  if (r.what !== "plate" && r.what !== "panel" && r.what !== "tf" && r.what !== "lamp" && r.what !== "drone" && !/^(sentry|mech|foe)/.test(r.what) && opts.magnet && st.gun) r = magnetRay(st, o, d, opts.magnet) || r;
   const out = { fired: true, hit: r.what, plate: r.plate, point: r.point, bay: st.bay, magnet: !!r.magnet, gate: r.gate, panel: r.panel };
   if (r.what === "panel") return gateShot(st, r, out);
   if (r.what === "tf") return tfShot(st, r, out);
+  if (shotgun && r.what === "sentry") st.sentries[r.sentry].hp = 1;                       // the shotgun: whatever it hits goes
+  if (shotgun && r.what === "foe" && st.foes[r.foe].kind === "marksman") st.foes[r.foe].hp = 1;
   if (r.what === "sentry") return sentryShot(st, r, out);
+  if (r.what === "foe") return foeShot(st, r, out);
   if (r.what === "mech") return mechShot(st, r, out);
+  if (r.what === "mechBody" && shotgun && r.shield) { out.shotgun = true; return bulwarkCoreShot(st, r, out); }   // and it breaks the Bulwark's shield anywhere on it
   if (r.what === "mechBody") { out.mech = r.mech; return out; }
+  if (r.what === "mechCore") return bulwarkCoreShot(st, r, out);
   if (r.what === "drone") { const dr = st.drones[r.drone]; dr.alive = false; focusGain(st, "drone"); st.events.push({ kind: "droneDown", x: dr.x, y: dr.y, z: dr.z, what: dr.kind }); return out; }
   if (r.what === "lamp") { st.gates[r.gate].lightOut = true; st.events.push({ kind: "lightOut", gate: r.gate }); return out; }
   if (r.what !== "plate") return out;

@@ -11,6 +11,8 @@
 // A season runs from Dec 1 to the next Dec 1: a door's board opens with the door and stays open all year.
 
 const ADVENT_N = 24;
+const ADVENT_NEW = 11;   // the first door with the sprint's new pieces + guns (doors before it are as they were built)
+const ADVENT_GUNS = ["pistol", "smg", "revolver", "rifle", "marksman", "shotgun"];
 const S = str => str.split(" ");
 const ADVENT_COURSES = [
   /* 1 */  { legs: ["gap wall steps bar climb", "stones gap drop wall steps"], turns: [0] },
@@ -23,22 +25,25 @@ const ADVENT_COURSES = [
   /* 8 */  { legs: ["climb wallrun stones gap fork", "girders steps slidegap wallrun bar"], turns: [1] },
   /* 9 */  { legs: ["yard gap bar wallrun steps", "drop girders climb fork gap"], turns: [1] },
   /* 10 */ { legs: ["wallrun steps chimney gap bar", "stones yard slidegap wallrun drop"], turns: [0] },
-  /* 11 */ { legs: ["gap switchback steps bar girders", "wallrun climb fork chimney gap"], turns: [1] },
-  /* 12 */ { legs: ["chain gap wall stones wallrun", "steps yard drop switchback bar"], turns: [1] },
-  /* 13 */ { legs: ["wallrun girders slidegap chimney gap", "fork steps chain bar drop"], turns: [0] },
-  /* 14 */ { legs: ["steps switchback gap yard bar", "chimney stones wallrun girders climb"], turns: [1] },
-  /* 15 */ { legs: ["chain drop wallrun fork gap", "switchback bar steps yard slidegap"], turns: [1] },
-  /* 16 */ { legs: ["girders chimney gap steps wallrun", "chain bar stones switchback drop"], turns: [0] },
-  /* 17 */ { legs: ["yard wallrun steps chain gap", "fork chimney slidegap girders bar"], turns: [1] },
-  /* 18 */ { legs: ["switchback gap girders bar chimney", "wallrun steps yard chain drop"], turns: [1] },
-  /* 19 */ { legs: ["chain steps chimney wallrun yard", "switchback girders gap fork bar"], turns: [0] },
-  /* 20 */ { legs: ["wallrun chain girders switchback steps", "yard chimney slidegap chain drop"], turns: [1] },
-  /* 21 */ { legs: ["chimney yard chain gap switchback", "girders wallrun fork chain steps"], turns: [1] },
-  /* 22 */ { legs: ["chain switchback girders yard wallrun", "chimney chain stones switchback bar"], turns: [1] },
-  /* 23 */ { legs: ["switchback chain chimney girders yard", "wallrun chain switchback steps chimney"], turns: [0] },
-  /* 24 */ { legs: ["chain chimney switchback yard chain", "girders switchback chain chimney wallrun"], turns: [1] },
+  // Doors 11-25 (user 2026-12-10: "keep [the levels] already made same but for the following advent ... levels add these"):
+  // the sprint's new pieces graduate here - pipes, fans, the zip, skylights, shafts, then laser grids, rushers, shield and marksman
+  // drones, the mixed sections, and the new warehouses (Spider, Bulwark, server hall, foundry, gantries). Doors 1-10 are as built.
+  /* 11 */ { legs: ["gap vent steps bar pipebend", "wallrun climb zip chimney gap"], turns: [1] },
+  /* 12 */ { legs: ["chain gap fanpipe stones wallrun", "steps sky drop switchback bar"], turns: [1] },
+  /* 13 */ { legs: ["wallrun girders pipepair chimney gap", "fork steps chain shaft drop"], turns: [0] },
+  /* 14 */ { legs: ["steps wallpipe gap yard lasers", "chimney stones wallrun rushers climb"], turns: [1] },
+  /* 15 */ { legs: ["chain drop zip fork gap", "switchback shields steps yard slidegap"], turns: [1] },
+  /* 16 */ { legs: ["girders chimney marksman steps wallrun", "chain bar sky switchback lasers"], turns: [0] },
+  /* 17 */ { legs: ["yard wallzip steps chain gap", "fork chimney pipegun girders bar"], turns: [1] },
+  /* 18 */ { legs: ["switchback gap zipgrid bar chimney", "wallrun steps chain drop spider"], turns: [1] },
+  /* 19 */ { legs: ["chain fanshield chimney wallrun yard", "switchback pipemark gap fork server"], turns: [0] },
+  /* 20 */ { legs: ["wallrun chain skyrush switchback steps", "yard chimney chain drop bulwark"], turns: [1] },
+  /* 21 */ { legs: ["chimney wallsentry chain gap switchback", "girders fanrush fork chain gantries"], turns: [1] },
+  /* 22 */ { legs: ["chain switchback shaftzip yard wallrun", "chimney lasers stones bar foundry"], turns: [1] },
+  /* 23 */ { legs: ["switchback pipegun chimney girders yard", "wallrun zipgrid switchback rushers spider"], turns: [0] },
+  /* 24 */ { legs: ["chain fanshield switchback yard chain", "girders pipemark chain wallrun bulwark"], turns: [1] },
   /* 25: Christmas Day, the whole story - one leg per part */
-  { legs: ["gap wallrun steps bar climb", "girders fork yard stones wallrun", "chimney chain slidegap switchback gap", "yard chain girders steps chimney", "switchback chain wallrun chimney chain"], turns: [1, 0, 1, 1] },
+  { legs: ["gap wallrun pipebend bar climb", "girders zip yard stones wallrun", "chimney chain lasers switchback gap", "yard wallzip girders steps server", "switchback chain shaftzip chimney spider"], turns: [1, 0, 1, 1] },
 ];
 
 // The season a date belongs to: December's year, or last year's before December.
@@ -60,5 +65,7 @@ function adventCourse(door) {
   const put = (leg, at) => segs[leg].splice(at, 0, "gate");
   if (door > ADVENT_N) { put(1, 2); put(2, 3); put(3, 2); }
   else { if (door >= 3) put(1, 2); if (door >= 10) put(0, 3); }
-  return { seed: 7000 + door, bays: C.legs.length, opts: { segs, turns: C.turns.map(Boolean), firstSide: door % 2 ? 1 : -1 } };
+  const opts = { segs, turns: C.turns.map(Boolean), firstSide: door % 2 ? 1 : -1 };
+  if (door >= ADVENT_NEW) opts.guns = C.legs.map((_, b) => ADVENT_GUNS[(door + b) % ADVENT_GUNS.length]);   // the new guns too (from door 11)
+  return { seed: 7000 + door, bays: C.legs.length, opts };
 }

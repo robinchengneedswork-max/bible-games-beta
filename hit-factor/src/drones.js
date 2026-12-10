@@ -44,18 +44,19 @@ function dronesTick(st, pl, dt) {
     if (ns.used || atBay || st.gun || Math.abs(pl.pos.y - n.y) > 5 || Math.hypot(pl.pos.x - n.x, pl.pos.z - n.z) > CFG.NEST_R) return;
     ns.used = true;
     const before = st.drones.length;
-    spawnDrone(st, { x: n.x, y: n.y, z: n.z }, "nuisance", { x: -n.out.x * 1.5, y: 7, z: -n.out.z * 1.5 });   // up over the parapet
+    const kind = n.kind || (st.drng() < 1 / CFG.HORNET_EVERY ? "hornet" : "nuisance");   // a mixed section's nest says (mixRecipe "hornets")
+    spawnDrone(st, { x: n.x, y: n.y, z: n.z }, kind, { x: -n.out.x * 1.5, y: 7, z: -n.out.z * 1.5 });   // up over the parapet
     const d = st.drones[before];
-    if (d) { d.climb = st.t + 0.4; d.nest = i; st.events.push({ kind: "dronePop", x: n.x, y: n.y, z: n.z }); }
+    if (d) { d.climb = st.t + 0.4; d.nest = i; st.events.push({ kind: "dronePop", x: n.x, y: n.y, z: n.z, what: d.kind }); }
   });
   for (const d of st.drones) {
     if (!d.alive) continue;
-    const age = st.t - d.born, sec = d.kind === "security";
+    const age = st.t - d.born, sec = d.kind === "security", hor = d.kind === "hornet";
     // Seek a point just in front of your face, with a wobble; capped speed, a little inertia.
     const climbing = st.t < (d.climb || 0);
     const tx = h.x + h.f.x * 1.2 + Math.sin(st.t * 3.1 + d.ph) * 0.8, ty = h.y + Math.sin(st.t * 2.3 + d.ph) * 0.4, tz = h.z + h.f.z * 1.2 + Math.cos(st.t * 2.7 + d.ph) * 0.8;
     const dx = tx - d.x, dy = (climbing ? Math.max(ty, d.y + 3) : ty) - d.y, dz = tz - d.z, l = Math.hypot(dx, dy, dz) || 1;
-    const top = sec ? CFG.DRONE_SPEED * 1.35 : CFG.DRONE_SPEED, acc = sec ? 22 : 12;
+    const top = hor ? CFG.HORNET_SPEED : sec ? CFG.DRONE_SPEED * 1.35 : CFG.DRONE_SPEED, acc = hor ? 26 : sec ? 22 : 12;
     d.vx += (dx / l * top - d.vx) * Math.min(1, acc * dt / top);
     d.vy += (dy / l * top - d.vy) * Math.min(1, acc * dt / top);
     d.vz += (dz / l * top - d.vz) * Math.min(1, acc * dt / top);
@@ -70,14 +71,34 @@ function dronesTick(st, pl, dt) {
       if (ax !== "y") { d.climb = st.t + 0.7; d.vy = Math.max(d.vy, top * 0.6); }
     }
     const near = Math.hypot(d.x - h.x, d.y - h.y, d.z - h.z);
+    // It shoots (user 2026-12-10: "drones are still too nice"): in range and in sight, every DRONE_FIRE_EVERY s a LOCK (laser holds,
+    // beeps, LOCK_TIME) then one bolt at where you'd be - move on the beeps. A hit = shot down, as a sentry's.
+    if (st.bolts && !st.bot && d.kind !== "escort") {
+      if (d.lockAt > 0) { if (st.t >= d.lockAt) { fireBolt(st, d, d.lockPt, "drone"); d.lockAt = 0; d.lockPt = null; d.shotAt = st.t + CFG.DRONE_FIRE_EVERY; } }
+      else if (near < CFG.DRONE_FIRE_R && near > CFG.DRONE_FIRE_MIN && st.t >= (d.shotAt || (d.shotAt = st.t + CFG.DRONE_FIRE_FIRST)) && !segBlocked(d, h, d.near || [])) {
+        d.lockAt = st.t + CFG.LOCK_TIME; d.lockPt = leadAt(d, pl, CFG.LOCK_TIME);
+        st.events.push({ kind: "lock", x: d.x, y: d.y, z: d.z });
+      }
+    }
     if (near < CFG.DRONE_ZAP_R) {
       d.alive = false;
-      pl.vel.x *= 0.5; pl.vel.z *= 0.5;
-      st.zapUntil = st.t + CFG.DRONE_ZAP;
-      st.events.push({ kind: "zap", x: d.x, y: d.y, z: d.z });
-    } else if (age > (sec ? 10 : 14) || near > 70) d.alive = false;   // gives up / left behind
+      droneZap(st, pl, d);
+    } else if (age > (sec ? 10 : hor ? 9 : 14) || near > 70) d.alive = false;   // gives up / left behind
   }
   st.drones = st.drones.filter(d => d.alive || st.t - d.born < 0.1);
+}
+
+// The zap (user 2026-12-10: "make the consequences worse"): your run is halved AND it knocks you - away from it and a little
+// up, off whatever you were riding or running along (a pipe, a zip, a wall, a ladder, a ledge you were pulling up onto). On a
+// deck that's a stumble; at an edge or over a gap it's a fall. Static on the screen for DRONE_ZAP s.
+function droneZap(st, pl, d) {
+  const dx = pl.pos.x - d.x, dz = pl.pos.z - d.z, l = Math.hypot(dx, dz) || 1, k = d.kind === "hornet" ? 1.3 : 1;
+  pl.vel.x = pl.vel.x * 0.5 + dx / l * CFG.DRONE_SHOVE * k; pl.vel.z = pl.vel.z * 0.5 + dz / l * CFG.DRONE_SHOVE * k;
+  pl.vel.y = Math.max(pl.vel.y, 2.2);
+  const off = !!(pl.line || pl.wall || pl.ladder || pl.mantle);
+  pl.line = null; pl.wall = null; pl.ladder = null; pl.mantle = null; pl.onGround = false;
+  st.zapUntil = st.t + CFG.DRONE_ZAP;
+  st.events.push({ kind: "zap", x: d.x, y: d.y, z: d.z, knocked: off, what: d.kind });
 }
 
 // A wrong breaker: two security drones off the top of the gate.

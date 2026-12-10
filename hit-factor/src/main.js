@@ -62,11 +62,13 @@ async function loadMenu() {
   G.page = "home";
   { const h = /page=([a-z]+)/.exec(location.hash); if (h) { goPage(h[1]); return showCamK(); } }   // #page=advent opens a menu page (screenshots)
   { const c = /col=(\d+)/.exec(location.hash); if (c) { G.kind = "colossians"; G.colN = +c[1]; showCamK(); return start(true); } }   // #col=1 (with ?bot): straight into a Colossians level (screenshots)
+  { const d = /dev=([a-z0-9]+)/.exec(location.hash); if (d && LOCAL) { G.kind = "dev"; G.devJump = d[1] === "start" ? null : d[1]; const gq = /gun=([a-z]+)/.exec(location.hash); G.devGun = gq && CFG.GUNS[gq[1]] ? gq[1] : null; showCamK(); return start(true); } }   // #dev=rail: the Dev tour at that piece
   showCamK();
   drawMenu();
 }
 const KINDS = ["daily", "weekly", "advent", "colossians", "free"];
-const PAGE_KIND = { ranked: null, free: "free", colossians: "colossians", advent: "advent" };   // pages with a Start button
+const PAGE_KIND = { ranked: null, free: "free", colossians: "colossians", advent: "advent", dev: "dev" };
+const LOCAL = typeof location !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);   // the Dev tour: never on the website
 const curStage = () => stageFor(G.kind, new Date(), G.seed, G.kind === "colossians" ? G.colN : G.door);
 const rulesNow = () => curStage().rules || { scope: G.scope, reloads: G.reloads, chapters: G.chapters, order: G.order, mode: G.mode };
 const keyOf = (stg, r) => stg.key || "free:" + rulesKey(stg.seed, r);
@@ -93,6 +95,11 @@ function drawMenu() {
   $("#go").disabled = !!stg.locked;
   $("#go").textContent = !stg.locked ? "Start" : G.kind === "colossians" ? "Coming soon" : "Opens " + stg.door + " Dec";
 
+  { const t = $("#t-devtile"); if (t) t.classList.toggle("hidden", !LOCAL); }   // (the website build has no Dev tour at all)
+  if (page === "dev") {
+    $("#dev-list").innerHTML = DEV_ITEMS.map(i => `<button class="tile" data-dev="${i.id}"><b>${esc(i.name)}</b><small>${esc(i.what.replace(/^NEW · [^.]*\. /, ""))}</small></button>`).join("");
+    for (const el of document.querySelectorAll("[data-dev]")) el.onclick = () => { G.kind = "dev"; G.devJump = el.dataset.dev; start(true); };
+  }
   if (page === "home") for (const k of ["daily", "weekly"]) {
     const s = stageFor(k, now, 0), b = bestTxt(s.key);
     $("#t-" + k).textContent = "same course for everyone · new in " + fmtLeft(resetsIn(k, now)) + (b ? " · your best " + b : "");
@@ -194,6 +201,7 @@ $("#go").onclick = () => { if ((G.page || "home") in PAGE_KIND && !curStage().lo
 $("#again").onclick = () => start(false);
 $("#next").onclick = () => {
   if (G.kind === "tutorial") { stop(); show("#menu"); goPage("daily"); return; }
+  if (G.kind === "dev") { stop(); show("#menu"); goPage("dev"); return; }
   if (G.kind === "colossians") { if (G.colN >= COL_OPEN) { stop(); show("#menu"); drawMenu(); return; } G.colN++; start(true); return; }
   if (G.kind === "advent") { G.door = Math.min(ADVENT_N + 1, G.door + 1); if (curStage().locked) { stop(); show("#menu"); drawMenu(); return; } start(true); return; }
   toFree(); G.seed = newSeed(); start(true);
@@ -216,10 +224,11 @@ async function start(fresh) {
   const RUN = G.run, RR = RUN.rules;
   SEASON.mode = RUN.stage.kind === "advent" ? G.xmasPref : "off";
   G.tutorial = TUT_Q || RUN.stage.kind === "tutorial"; document.body.classList.toggle("tutorial", G.tutorial);
-  G.coach = RUN.stage.kind === "tutorial" ? { w: 0, seen: new Set() } : null;   // Christmas comes with the advent doors only
+  G.coach = RUN.stage.kind === "tutorial" ? { w: 0, seen: new Set(), notes: COACH } : RUN.stage.kind === "dev" ? { w: 0, seen: new Set(), notes: DEV_NOTES } : null;   // Christmas comes with the advent doors only
   if (!G.content || G.contentKey !== RUN.key) {
     const AC = RUN.stage.course;   // an advent door: its own questions and its scripted course
-    G.content = RUN.stage.kind === "tutorial" ? await api.get("/stage?tutorial=1") : RUN.stage.kind === "colossians" ? await api.get(`/stage?col=${RUN.stage.door}`) : AC ? await api.get(`/stage?advent=${RUN.stage.door}`) : await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
+    const plain = `/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`;
+    G.content = RUN.stage.kind === "dev" ? await api.get(plain) : RUN.stage.kind === "tutorial" ? await api.get("/stage?tutorial=1") : RUN.stage.kind === "colossians" ? await api.get(`/stage?col=${RUN.stage.door}`) : AC ? await api.get(`/stage?advent=${RUN.stage.door}`) : await api.get(`/stage?seed=${RUN.seed}&scope=${RR.scope}&reloads=${RR.reloads}&chapters=${RR.chapters ? 1 : 0}&order=${RR.order ? 1 : 0}`);
     G.contentKey = RUN.key;
     G.course = AC ? generateCourse(AC.seed, AC.bays || G.content.bays.length, AC.opts) : generateCourse(RUN.seed);
     assignBayGuns(G.course, RUN.seed);   // createStage does the same; the tables need it first
@@ -232,9 +241,10 @@ async function start(fresh) {
   (G.course.gates || []).forEach((g, i) => gateDoor(G.course, i, !!BOT || !(G.content.gates || []).length));
   (G.course.bridges || []).forEach((t, i) => bridgeSet(G.course, i, !!BOT || !(G.content.tf || []).length));   // earned with a right answer
   (G.course.mechs || []).forEach((m, i) => { mechDoor(G.course, i, !!BOT || RR.mode === "range"); mechEntry(m, false); });   // opens when its mech is down (the bot doesn't shoot)
-  (G.course.choices || []).forEach(ch => ch.doors.forEach((d, i) => doorShut(ch, i, false)));    // pick-the-door: all open until a wrong one is tried
+  (G.course.choices || []).forEach(ch => ch.doors.forEach((d, i) => doorShut(ch, i, false)));
+  glassReset(G.course);                                                                           // skylights whole again    // pick-the-door: all open until a wrong one is tried
   G.st.bot = !!BOT;
-  (G.course.barriers || []).forEach(b => barrierSet(b, !!BOT || RR.mode === "range"));   // the containment fields: up for a run                                                                                // (the bot never slams a door: it doesn't read)
+  (G.course.barriers || []).forEach(b => barrierSet(b, !!BOT || RR.mode === "range" || RUN.stage.kind === "dev"));   // (the Dev tour: walk past anything)   // the containment fields: up for a run                                                                                // (the bot never slams a door: it doesn't read)
   // Your best run on this stage runs beside you; this run is recorded in case it beats it.
   G.ghostRec = createGhostRec();
   G.ghost = RR.mode === "course" ? ghostFor(localStorage, RUN.key) : null;
@@ -243,6 +253,16 @@ async function start(fresh) {
     BoardNet.leaderGhost(RUN.key).then(g => { if (G.st === st0 && g && g.ok && Array.isArray(g.s) && g.s.length) G.ghost = g.s; }, () => {});
   }
   G.pl = createPlayer(G.course.spawn);
+  if (RUN.stage.kind === "dev" && G.devJump) {   // the dev page's "go": stand at that piece's first checkpoint, facing on
+    const i = G.course.checkpoints.findIndex(k => k.seg === G.devJump), k = G.course.checkpoints[i];
+    if (k) { G.pl = createPlayer({ x: k.x + k.d.x * 0.6, y: k.y + 0.02, z: k.z + k.d.z * 0.6, yaw: yawOf(k.d) }); G.st.cp = i; }   // just past it (behind can be a bay's field)
+    if (k) G.pl.lastPlat = G.course.boxes.find(b => b.kind === "plat" && Math.abs(b.max[1] - k.y) < 0.3 && G.pl.pos.x > b.min[0] && G.pl.pos.x < b.max[0] && G.pl.pos.z > b.min[2] && G.pl.pos.z < b.max[2]) || null;   // (the fall check is from the last deck: far down the course, none = "fell" at once)
+    G.devJump = null;
+  }
+  if (RUN.stage.kind === "dev" && G.devGun) {   // #dev=x&gun=smg (screenshots): that gun as the sidearm, loaded, out
+    G.st.side = Object.assign(createGun(G.devGun), { mag: CFG.GUNS[G.devGun].mag - 1, chamber: true, out: true });
+    G.devGun = null;
+  }
   G.bot = BOT && RR.mode !== "range" ? createBot(G.course) : null;
   if (G.st.briefing) spawnInBay();
   G.cam = createCamFeel(); G.cam.k = G.camK; G.lastInp = null;
@@ -250,7 +270,7 @@ async function start(fresh) {
   G.playing = true; G.paused = false; G.acc = 0; G.pacc = 0; G.lastCount = 4; G.runStart = G.now; G.prevPos = null;
   show(null);
   drawBays();
-  if (G.coach) hint("Tutorial. WASD to move, mouse to look, follow the red arrows. Shift sprints.", 6);
+  if (G.coach && RUN.stage.kind === "tutorial") hint("Tutorial. WASD to move, mouse to look, follow the red arrows. Shift sprints.", 6);
   lock();
 }
 // Range mode: stand in the current bay's box facing the steel.
@@ -267,7 +287,7 @@ function rangeGo() {
   $("#brief").dataset.key = "";
 }
 function stop() {
-  SFX.hum(0); G.playing = false; audioWind(0, false); if (document.pointerLockElement) document.exitPointerLock(); }
+  SFX.hum(0); SFX.ride(null, 0); G.playing = false; audioWind(0, false); if (document.pointerLockElement) document.exitPointerLock(); }
 
 // ------------------------------------------------------------------------------------ input
 function lockKeys() {
@@ -301,11 +321,15 @@ addEventListener("mousedown", e => {
   if (e.button === 0) {
     if (G.st.briefing) { rangeGo(); return; }
     if (atLadder()) { G.useEdge = true; return; }           // click grabs a ladder (user 2026-12-03: "a ladder ... you can click to grab")
-    G.fireEdge = true;
+    if (!activeGun(G.st) && G.st.running && !G.st.done) { G.meleeDown = G.now; return; }   // the knife: what it does depends on how long you hold
+    G.fireEdge = true; G.trigger = true;
   }
   if (e.button === 2) { if (!activeGun(G.st)) stageDraw(G.st); G.ads = true; }   // right click draws the sidearm straight to the sights (user 2026-12-06)
 });
-addEventListener("mouseup", e => { if (e.button === 2) G.ads = false; });
+addEventListener("mouseup", e => {
+  if (e.button === 2) G.ads = false;
+  if (e.button === 0) { G.trigger = false; if (G.meleeDown != null) { const held = G.now - G.meleeDown; G.meleeDown = null; if (!activeGun(G.st)) melee(held >= CFG.MELEE_HOLD ? Math.min(1, held / CFG.MELEE_CHARGE) : 0); } }
+});
 addEventListener("contextmenu", e => e.preventDefault());
 addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
@@ -361,16 +385,76 @@ function inBox() {
   const m = b && b.box.half + CFG.HALF;
   return !!b && Math.abs(G.pl.pos.x - b.box.x) <= m && Math.abs(G.pl.pos.z - b.box.z) <= m;
 }
-// Left click with no gun out: the laser knife (enemies.js stageMelee).
-function melee() {
-  const cam = R.camera, d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
-  const r = stageMelee(G.st, { x: cam.position.x, y: cam.position.y, z: cam.position.z }, { x: d.x, y: d.y, z: d.z });
+// Left click with no gun out: the laser knife (enemies.js stageMelee). charge 0 = a light move (the next of slash, backslash, stab);
+// charge > 0 = the charged stab: a lunge along your look, longer reach, more on armour.
+// Timing (user 2026-12-10: "timing to sell impact ... the holds as follow through ... no break between the animations in the combo"):
+// a move is wind-up -> snap -> hold on the follow-through -> home (render.js KNIFE_SLASH / KNIFE_STAB carry the lengths). The hit
+// lands at the snap, not on the click, with a hit-stop (world + knife freeze KNIFE_STOP s) when it connects. A click during a move
+// is buffered and starts the next one as soon as this one's snap is through, from wherever the hand is - the combo never resets.
+const KNIFE_STOP = { slash: 0.06, back: 0.06, stab: 0.075, heavy: 0.12 };
+const knifeTable = mv => mv === "heavy" ? KNIFE_STAB.heavy : mv === "stab" ? KNIFE_STAB.light : KNIFE_SLASH;
+const knifeKt = () => G.now - (G.slashT || -9) - (G.knifeLag || 0);
+function melee(charge = 0) {
+  if (!G.st.running || G.st.done || G.st.qte || activeGun(G.st)) return;
+  const T = G.knifeMove && knifeTable(G.knifeMove), kt = knifeKt();
+  if (charge > 0) { G.meleeQueue = null; meleeStart(charge); return; }   // a charged stab goes at once, whatever was playing
+  if (G.meleeHit || (T && kt >= 0 && kt < T.wind + T.cut + 0.03)) { G.meleeQueue = { charge }; return; }   // mid-move: next up
+  meleeStart(charge);
+}
+function meleeStart(charge) {
+  const chainOn = knifeKt() < CFG.MELEE_CHAIN;
+  const move = charge > 0 ? "heavy" : ["slash", "back", "stab"][chainOn ? ((G.knifeStep || 0) + 1) % 3 : 0];
+  G.knifeStep = move === "heavy" ? 2 : ["slash", "back", "stab"].indexOf(move);   // (a charged stab ends the chain: next click = a slash)
+  G.knifeMove = move; G.slashT = G.now; G.knifeLag = 0; G.slashDir = move === "back" ? -1 : 1;
+  const T = knifeTable(move);
+  G.meleeHit = { at: T.wind + T.cut * 0.6, move, charge };
+  G.lunge = null;
+  const cam = R.camera, look = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+  const LR = move === "heavy" ? CFG.LUNGE_R_HEAVY : move === "stab" ? CFG.LUNGE_R : 0;
+  const tg = LR ? meleeTarget(G.st, cam.position, look, LR, CFG.LUNGE_ARC) : null;
+  if (tg) { G.lunge = { get: tg.get, until: G.now + CFG.LUNGE_MAXT }; camEvent(G.cam, "lunge"); }   // locked on: knifeTick flies you there
+  else if (move === "heavy") {   // the lunge: straight along your look, up and down too (user: "a lunge towards whatever direction you stab")
+    const d = look, v = CFG.LUNGE_V * (0.6 + 0.4 * charge);
+    G.pl.vel.x += d.x * v; G.pl.vel.z += d.z * v; G.pl.vel.y = Math.max(G.pl.vel.y, 0) + d.y * v;
+    if (d.y > 0.15) G.pl.onGround = false;
+    camEvent(G.cam, "lunge");
+  }
+}
+// Every frame (real dt): the hit-stop, the hit at the snap, the buffered next move.
+function knifeTick(dt) {
+  if (G.now < (G.hitstopUntil || 0)) G.knifeLag = (G.knifeLag || 0) + dt;
+  if (G.meleeDown != null && G.now - G.meleeDown >= CFG.MELEE_HOLD) G.meleeQueue = null;   // holding = charging: no queued click
+  if (!G.knifeMove) return;
+  if (G.lunge) {   // the lock-on lunge: fly at the target, the knife held cocked till you're there
+    const p = G.lunge.get(), c = R.camera.position, T0 = knifeTable(G.knifeMove);
+    if (!p || G.now > G.lunge.until || G.st.qte || G.dying) G.lunge = null;
+    else {
+      const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z, d = Math.hypot(dx, dy, dz);
+      if (!Number.isFinite(d)) G.lunge = null;
+      else if (d <= CFG.LUNGE_STOP) { G.lunge = null; G.pl.vel.x = dx / d * 4; G.pl.vel.z = dz / d * 4; G.pl.vel.y = Math.min(G.pl.vel.y, 2); }
+      else {
+        const v = CFG.LUNGE_SPEED; G.pl.vel.x = dx / d * v; G.pl.vel.z = dz / d * v; G.pl.vel.y = dy / d * v;
+        if (dy / d > 0.1) G.pl.onGround = false;
+        if (knifeKt() >= T0.wind - 0.01) G.knifeLag = (G.knifeLag || 0) + dt;
+      }
+    }
+  }
+  const kt = knifeKt(), T = knifeTable(G.knifeMove);
+  if (G.meleeHit && kt >= G.meleeHit.at) { const h = G.meleeHit; G.meleeHit = null; meleeStrike(h); }
+  if (G.meleeQueue && !G.meleeHit && kt >= T.wind + T.cut + 0.03) { const q = G.meleeQueue; G.meleeQueue = null; if (!activeGun(G.st)) meleeStart(q.charge); }
+}
+function meleeStrike(h) {
+  const cam = R.camera, d = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), move = h.move;
+  const o = move === "heavy" ? { reach: CFG.HEAVY_R, arc: CFG.HEAVY_ARC, hits: CFG.HEAVY_HITS, cool: 0.05 } : move === "stab" ? { reach: CFG.STAB_R, arc: CFG.STAB_ARC, cool: 0.05 } : { cool: 0.05 };
+  const r = stageMelee(G.st, { x: cam.position.x, y: cam.position.y, z: cam.position.z }, { x: d.x, y: d.y, z: d.z }, o);
   if (!r.swung) return;
-  G.slashT = G.now; SFX.slash(); camEvent(G.cam, "shot");
+  if (move === "heavy") SFX.katana();
+  else { SFX.slash(); camEvent(G.cam, move === "stab" ? "lunge" : "slash", G.slashDir); }
   if (!r.hit) return;
+  G.hitstopUntil = G.now + KNIFE_STOP[move];
   const wrong = r.hit === "mech" && r.mechHit === "mechWrong";
   hitmark(wrong ? "no" : "crit");
-  if (r.point) shatter(r.point, { x: d.x, z: d.z }, r.hit === "mech" ? COL.red : 0x1b1b1b, 14);
+  if (r.point) { shatter(r.point, { x: d.x, z: d.z }, r.hit === "mech" ? COL.red : 0x1b1b1b, 14); if (!wrong) { slashMark(r.point, G.slashDir); SFX.swordCut(0); } }
 }
 function fire() {
   if (!activeGun(G.st)) { if (G.st.running && !G.st.done) melee(); return; }   // no gun out: the knife
@@ -390,12 +474,21 @@ function fire() {
   G.bloom = Math.min(0.03, G.bloom + CFG.BLOOM);
   camEvent(G.cam, "shot");
   ejectBrass(); muzzleFlash();
+  if (r.foe != null) {   // foes.js: claim plates / shields, bodies
+    const p = r.point || G.pl.pos;
+    if (r.hit === "gridDown" || r.hit === "shieldDown") { shatter(p, { x: 0, z: 1 }, 0x3fbf5a, 18); hitmark("crit"); }
+    else if (r.hit === "foeWrong") { puff(p, 0x333333); hitmark("no"); }
+    else if (r.hit === "foeLocked") { puff(p, 0x333333); hitmark("no"); }
+    else { shatter(p, { x: 0, z: 1 }, 0x1b1b1b, r.hit === "foeDown" ? 6 : 10); hitmark("crit"); }
+    return;
+  }
   if (r.point && (r.sentry != null || r.mech != null)) {   // enemies first: their "dead"/"locked" aren't a bay plate's
     if (r.hit === "sentryDown" || r.hit === "sentryHit") { shatter(r.point, { x: 0, z: 1 }, 0x1b1b1b, r.hit === "sentryDown" ? 4 : 8); hitmark("crit"); }
     else if (r.hit === "mechHit") { shatter(r.point, { x: 0, z: 1 }, COL.red, 6); hitmark("crit"); }   // the right one, not off yet
     else if (r.hit === "mechCrit" || r.hit === "partOff") { shatter(r.point, { x: 0, z: 1 }, COL.red, r.hit === "partOff" ? 26 : 12); hitmark("crit"); }
     else if (r.hit === "mechWrong") { puff(r.point, 0x333333); hitmark("no"); }
     else if (r.hit === "locked") { puff(r.point, 0x333333); hitmark("no"); tip("Armour locked. Keep moving, it's shooting.", 1.2); }
+    else if (r.hit === "coreHit") { shatter(r.point, { x: d.x, z: d.z }, 0xff6a50, 24); hitmark("crit"); }
     else { puff(r.point, 0x555555); SFX.impact(r.point); }   // plain armour, a part already off, its body
     return;
   }
@@ -585,7 +678,7 @@ function hud() {
     let h = "";
     if (st.running && !st.qte && mechFinishNear(st, pl) >= 0) h = "E: finish it";
     else if (st.running && !st.qte && (st.mechs || []).some(ms => ms.phase === "down" && Math.hypot(pl.pos.x - ms.pos.x, pl.pos.z - ms.pos.z) < 22)) h = T("Finish it: get close", "It's down: walk up to it, E: finish it");   // ahead of R: reload
-    else if (st.running && (st.mechs || []).some(ms => ms.m.rack && !ms.rackTaken && ms.phase !== "dead" && Math.hypot(pl.pos.x - ms.m.rack.x, pl.pos.z - ms.m.rack.z) < CFG.PICKUP_RANGE && Math.abs(pl.pos.y - ms.m.rack.y) < 1.5)) h = T("E: rifle", "E: take the rifle (one mag, no reloads)");
+    else if (st.running && !st.gun && rackNear(st, pl)) { const g = rackNear(st, pl).r.kind || "rifle"; h = T("E: " + g, "E: take the " + g + " (one mag, no reloads)"); }
     else if (st.running && bay && !st.gun && Math.hypot(pl.pos.x - bay.table.x, pl.pos.z - bay.table.z) < CFG.PICKUP_RANGE) h = T("E: ", "E: pick up the ") + bayGun(st, st.bay);
     else if ((ng || nb) && !g) h = T("Right click: pistol", "Right click: pistol (left click: knife)");
     else if (g && g.slideBack && !g.drill) h = T("R: reload", "Slide locked back. R: reload");
@@ -642,6 +735,7 @@ function hud() {
 
 // Stage events -> sounds, popups.
 function drainEvents() {
+  SFX.ride(G.pl.line && G.pl.line.L.kind, G.pl.line ? Math.abs(G.pl.line.s) : 0);   // the grind / trolley voice
   for (const e of G.pl.events.splice(0)) {
     camEvent(G.cam, e, e === "land" ? G.landV || 0 : 0);
     if (e === "jump") SFX.jump();
@@ -655,6 +749,10 @@ function drainEvents() {
     if (e === "respawn") tip("Fell. Back on the last platform.", 1.5);
     if (e === "ladder") { SFX.pickup(); say("W climb · Space off", "W to climb · Space lets go", 1.6); }
     if (e === "rung") SFX.step(3, "metal");
+    if (e === "railOn") SFX.railOn();
+    if (e === "zipOn") SFX.zipOn();
+    if (e === "pad") SFX.pad();
+    if (e === "glass") SFX.glass();
   }
   for (const e of G.st.events.splice(0)) {
     if (e.kind === "beep") SFX.beep();
@@ -683,9 +781,9 @@ function drainEvents() {
     if (e.kind === "spotted") { SFX.spotted(); say("Spotted: +1 lock", "Spotted! The gate takes another lock (shoot the lamp)", 2); }
     if (e.kind === "lightOut") SFX.glass();
     if (e.kind === "drone") SFX.droneIn();
-    if (e.kind === "dronePop") SFX.dronePopUp();
-    if (e.kind === "droneDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, e.what === "security" ? 0x1b1b1b : 0x9a9a9a, 16); }
-    if (e.kind === "zap") { SFX.zap(); camEvent(G.cam, "land", 9); tip(G.lastBolt && G.now - G.lastBolt < 4 ? "Hit! Watch for the laser, then get behind something" : "Zapped! Shoot the drones before they reach you", 1.4); }
+    if (e.kind === "dronePop") { SFX.dronePopUp(); if (e.what === "hornet") { SFX.hornet(); tip("A hornet: red, faster than you can run. Shoot it or slash it", 1.6); } }
+    if (e.kind === "droneDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, e.what === "security" ? 0x1b1b1b : e.what === "hornet" ? 0xc81e16 : 0x9a9a9a, 16); }
+    if (e.kind === "zap") { SFX.zap(); camEvent(G.cam, "land", e.what ? 14 : 9); if (e.knocked) { SFX.knocked(); document.body.classList.remove("thrown"); void document.body.offsetWidth; document.body.classList.add("thrown"); tip("Knocked off! Drones knock you off pipes, cables and walls", 1.6); } tip(G.lastBolt && G.now - G.lastBolt < 4 ? "Hit! Watch for the laser, then get behind something" : "Zapped! Shoot the drones before they reach you", 1.4); }
     // Enemies (enemies.js).
     const plateAt = (i, part) => { const p = mechPlates(G.st, i)[part]; return p && { x: p.x, y: p.y, z: p.z }; };
     if (e.kind === "sentryTell") SFX.charge(CFG.SENTRY_CHARGE);
@@ -696,6 +794,20 @@ function drainEvents() {
     if (e.kind === "bolt") { SFX.bolt(); G.lastBolt = G.now; }
     if (e.kind === "boltHit") puff(e, 0xff3b2a);
     if (e.kind === "sentryHit") SFX.impact(e);
+    if (e.kind === "foeDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, e.what === "rusher" ? 0x2a2a2a : 0x1b1b1b, 18); }
+    if (e.kind === "gridDown") { SFX.fieldDown(); popup("GRID DOWN", "ok"); }
+    if (e.kind === "shieldDown") { SFX.fieldDown(); }
+    // (user 2026-12-10: "not as much explainer text ... use audio or visual cues ... leave that for tutorial": sounds; words in the tutorial only)
+    if (e.kind === "brood") { SFX.rusher(); if (G.tutorial) popup("RUSHER OUT"); }
+    if (e.kind === "droneIn") { SFX.dronePopUp(); if (G.tutorial) popup("DRONES IN"); }
+    if (e.kind === "spiderLand") { SFX.mechDown(); camEvent(G.cam, "land", 12); shatter({ x: e.x, y: e.y + 0.2, z: e.z }, { x: 0, z: 1 }, 0x555555, 24); }
+    if (e.kind === "spiderUp") { SFX.spiderUp(); if (G.tutorial) popup("ON THE WALL"); }
+    if (e.kind === "shieldDrop") { SFX.fieldDown(); if (G.tutorial) popup(e.shotgun ? "SHIELD BLOWN" : "SHIELD DOWN", "ok"); }
+    if (e.kind === "shieldBack") { SFX.shieldUp(); if (G.tutorial) popup("SHIELD UP"); }
+    if (e.kind === "foeWrong") SFX.lock();
+    if (e.kind === "glint") SFX.glint();
+    if (e.kind === "rusherWake") SFX.rusher();
+    if (e.kind === "gridHit") { /* shotDown plays it */ }
     if (e.kind === "sentryDown") { SFX.dronePop(); shatter(e, { x: 0, z: 1 }, 0x1b1b1b, 20); }
     if (e.kind === "mechWake") { SFX.mechWake(); tip("A mech. Shoot the plate with the answer. Hold right mouse to focus.", 3.5); }
     if (e.kind === "mechCrit") { SFX.right(plateAt(e.mech, e.part)); popup("STAGGERED", "ok"); }
@@ -720,8 +832,8 @@ function drainEvents() {
     }
     if (e.kind === "mechUp") SFX.mechWake();
     if (e.kind === "dropGun") { SFX.drop(); tip("Dropped the bay gun (it's where it lay)", 1.4); }
-    if (e.kind === "rackPickup") { SFX.pickup(); if (G.tutorial) popup("RIFLE · 1 MAG", "ok"); }
-    if (e.kind === "rackDrop") { SFX.drop(); tip(e.why === "empty" ? "Rifle's dry. Dropped it." : "Done with the rifle.", 1.6); }
+    if (e.kind === "rackPickup") { SFX.pickup(); if (G.tutorial) popup((e.gun || "rifle").toUpperCase() + " · 1 MAG", "ok"); }
+    if (e.kind === "rackDrop") { SFX.drop(); tip(e.why === "empty" ? "Dry. Dropped it." : "Done with it.", 1.6); }
     if (e.kind === "oneMag") say("No reloads", "One mag. No reloads: make it count.", 1.4);
     if (e.kind === "mechHit") SFX.seqHit(mechPlates(G.st, e.mech)[e.part], e.n);
     if (e.kind === "mechShut") { SFX.shutter(); camEvent(G.cam, "land", 6); tip("The door's down behind you. Take it apart.", 2.4); }
@@ -755,12 +867,19 @@ function frame(ts) {
   if (!G.playing || !R.ready) return;
   G.now += dt;
   if (!G.paused) {
-    if (G.fireEdge) { G.fireEdge = false; fire(); }
+    if (G.fireEdge) { G.fireEdge = false; fire(); G.autoAt = performance.now(); }
+    else if (G.trigger) {                                                   // a gun with spec.auto fires while the button is held
+      const ag = activeGun(G.st), rate = ag && ag.spec && ag.spec.auto;
+      if (rate && ag.chamber && !ag.drill && performance.now() - (G.autoAt || 0) >= 1000 / rate) { G.autoAt = performance.now(); fire(); }
+    }
     G.btOn = G.st.bt > 0;
     stageFocus(G.st, !BOT && G.ads && !!activeGun(G.st), dt);   // right mouse, anywhere - bays and range too (user 2026-12-06: "people can actually slow down and read")
     qteTick(G.st, dt);                                                                 // the finisher's clock is real time
+    knifeTick(dt);
     if (G.dying && G.now - G.dying.t >= CFG.DEATH_T) deathEnd();
-    const scale = G.dying ? CFG.DEATH_SCALE : stageTimeScale(G.st);
+    // Charging the knife's stab is free bullet time (user 2026-12-10: "charging it gives you free bullet time"), no focus spent.
+    const charging = G.meleeDown != null && G.now - G.meleeDown >= CFG.MELEE_HOLD && !activeGun(G.st) && G.st.running && !G.st.done;
+    const scale = G.dying ? CFG.DEATH_SCALE : Math.min(stageTimeScale(G.st), charging ? CFG.CHARGE_SCALE : 1);
     // Slow motion, any kind, made obvious (user 2026-12-06: "it still visually doesnt look distinct enough"): the world drains
     // of colour and closes in (CSS on body.slowmo), the sound muffles with a zip in and out (SFX.slow), the view narrows.
     const slow = scale < 1 && G.st.running && !G.st.done;
@@ -770,8 +889,10 @@ function frame(ts) {
     // You move faster than the world in bullet time (user 2026-12-06: shooting turrets for more bullet time and chaining it
     // through the warehouse is "naturally ... rewarded if people actually move slightly faster in bullet time"): the world and the
     // clock run at `scale`, you at BT_PLAYER x that (capped at real time). Two clocks, each its own fixed 120 Hz ticks.
-    const pscale = scale >= 1 ? 1 : Math.min(1, scale * CFG.BT_PLAYER);
-    G.acc += dt * scale;
+    // A knife hit's hit-stop freezes everything for a few frames (not counted as slow motion: no zip, no grey).
+    const stop = G.now < (G.hitstopUntil || 0) ? 0.03 : 1;
+    const pscale = (scale >= 1 ? 1 : Math.min(1, scale * CFG.BT_PLAYER)) * stop;
+    G.acc += dt * scale * stop;
     G.pacc = (G.pacc || 0) + dt * pscale;
     while (G.pacc >= CFG.TICK) {
       G.pacc -= CFG.TICK;
@@ -847,7 +968,7 @@ function frame(ts) {
     }
   }
   const camOut = G.dying ? deathCam(drawn, dt) : G.cam.out;
-  renderFrame(drawn, G.st, { dead: !!G.dying, ads: G.adsK, slow: G.slowK || 0, slashT: G.slashT, slashDir: G.slashDir, kataT: G.kataT, kick: G.kick, cam: camOut, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - GS]))) : null }, dt);
+  renderFrame(drawn, G.st, { dead: !!G.dying, ads: G.adsK, slow: G.slowK || 0, slashT: G.slashT, slashDir: G.slashDir, knifeMove: G.knifeMove, knifeHeld: G.meleeDown != null ? G.now - G.meleeDown : -1, knifeLag: G.knifeLag || 0, kataT: G.kataT, kick: G.kick, cam: camOut, now: G.now, speed: hs, rec: G.rec, vk: G.vk, lean, sprint: G.sprint, ghost: G.ghost && G.ghost.length ? ghostAt(G.ghost, Math.max(G.ghost[0], Math.min(G.st.t, G.ghost[G.ghost.length - GS]))) : null }, dt);
   // Footsteps every stride on the ground; wind with speed; the ears ride the camera.
   if (!G.paused) {
     if (footfall) { SFX.step(hs, surfaceOf(G.pl)); xmasStep(hs); }
@@ -887,7 +1008,7 @@ function deathStart(e) {
   camEvent(G.cam, "land", 16);
   const el = $("#death");
   el.querySelector("b").textContent = mech ? "KILLED" : "SHOT";
-  el.querySelector("small").textContent = mech ? "the mech got you" : e.who === "sentry" ? "a sentry got you" : "";
+  el.querySelector("small").textContent = mech ? "the mech got you" : e.who === "sentry" ? "a sentry got you" : ({ lava: "into the molten metal", grid: "the laser grid", marksman: "the marksman got you", escort: "a zipline drone got you", shield: "a shield drone got you" })[e.who] || "";
   document.body.classList.remove("revive", "dead"); void document.body.offsetWidth;
   document.body.classList.add("dead");
   if (mech) document.body.classList.add("deadmech");
@@ -899,7 +1020,7 @@ function coachTick() {
   for (let i = C.w + 1; i < Math.min(W.length, C.w + 14); i++) {
     if (Math.hypot(W[i].x - p.x, W[i].z - p.z) > 7) continue;
     C.w = i;
-    const k = W[i].seg, line = COACH[k];
+    const k = W[i].seg, line = C.notes[k];
     if (line && !C.seen.has(k)) { C.seen.add(k); hint(line, 6); }
     break;
   }
@@ -960,7 +1081,7 @@ async function results() {
     pb = r.best ? (r.prev ? ` · <b class="pb">New best</b> (was ${r.prev.total.toFixed(2)})` : ` · <b class="pb">First run on it</b>: your ghost races you next time`) : ` · best ${r.prev.total.toFixed(2)} (+${(total - r.prev.total).toFixed(2)})`;
   }
   $("#res-total").textContent = total.toFixed(2) + " s";
-  $("#next").textContent = G.kind === "tutorial" ? "Try the daily" : G.kind === "colossians" ? (G.colN >= COL_OPEN ? "Menu" : "Next level") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
+  $("#next").textContent = G.kind === "tutorial" ? "Try the daily" : G.kind === "dev" ? "Dev page" : G.kind === "colossians" ? (G.colN >= COL_OPEN ? "Menu" : "Next level") : G.kind === "advent" ? (G.door > ADVENT_N ? "Menu" : stageFor("advent", new Date(), 0, G.door + 1).locked ? "Next door opens " + (G.door + 1) + " Dec" : "Next door") : "New course";
   $("#next").disabled = G.kind === "advent" && G.door <= ADVENT_N && stageFor("advent", new Date(), 0, G.door + 1).locked;
   boardAfterRun(st.done && !BOT && RUN.stage.key && RUN.key === RUN.stage.key && st.mode === "course" ? { total, t: st.t, pen: st.penalties, ghost: G.ghostRec.s.slice() } : null);
   $("#res-split").innerHTML = esc(RUN.stage.label) + " · " + (st.mode === "range" ? "Range · " : "") + `${st.t.toFixed(2)} s on the clock + ${st.penalties} s penalties · ${st.log.reduce((n, e) => n + e.wrong.length, 0)} no-shoots · ${st.falls} falls` + pb;

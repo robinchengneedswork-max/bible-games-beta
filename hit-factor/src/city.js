@@ -87,7 +87,7 @@ function dressCity(course) {
       }
     }
     // The body comes right up to the deck; the roof slabs (collision) sit inside its top.
-    deco.push({ type: "body", min: [x0, STREET, d.min[2]], max: [x1, roofY, d.max[2]] });
+    if (!d.lid) deco.push({ type: "body", min: [x0, STREET, d.min[2]], max: [x1, roofY, d.max[2]] });   // (a lid is a room's roof: the room is under it)
     fps.push([x0, d.min[2], x1, d.max[2]]);
   }
   // Indoors (a hall, the mech's warehouse) is inside the next building (user 2026-12-06: "the indoor sections just look like a
@@ -95,15 +95,16 @@ function dressCity(course) {
   // tower's facade - sides, back with the way out, front with the way in - and a few storeys over its roof. Outward-facing
   // boxes only, so from inside you see the room's own walls.
   for (const sh of course.shells || []) {
-    const t = 0.35, y0 = sh.y, y1 = sh.top, up = y1 + R(4, 16), x0 = sh.x0 - t, x1 = sh.x1 + t;
+    const t = 0.35, y0 = sh.y, y1 = sh.top, up = sh.lid ? y1 : y1 + R(4, 16), x0 = sh.x0 - t, x1 = sh.x1 + t;   // lid: the roof you ran over is its top
     deco.push({ type: "body", min: [x0, y0, sh.z0], max: [sh.x0, up, sh.z1] });                // its sides
     deco.push({ type: "body", min: [sh.x1, y0, sh.z0], max: [x1, up, sh.z1] });
-    deco.push({ type: "body", min: [sh.x0, y1, sh.z0], max: [sh.x1, up, sh.z1] });              // the floors above
+    if (!sh.lid) deco.push({ type: "body", min: [sh.x0, y1, sh.z0], max: [sh.x1, up, sh.z1] });   // the floors above
     const face = (z, hole) => {                                                                // a wall with its doorway left open
-      const [a, b, h] = hole;
+      const [a, b, h, lift = 0] = hole;                                                      // lift: a doorway up the wall (the elevator shaft's way out)
       deco.push({ type: "body", min: [x0, y0, z], max: [a, y1, z + t] });
       deco.push({ type: "body", min: [b, y0, z], max: [x1, y1, z + t] });
-      deco.push({ type: "body", min: [a, y0 + h, z], max: [b, y1, z + t] });
+      deco.push({ type: "body", min: [a, y0 + lift + h, z], max: [b, y1, z + t] });
+      if (lift > 0) deco.push({ type: "body", min: [a, y0, z], max: [b, y0 + lift, z + t] });
     };
     face(sh.z0 - t, sh.front);
     face(sh.z1, sh.back);

@@ -342,6 +342,29 @@ const SFX = {
     if (!SFX._fh) { const o = AC.createOscillator(), g = AC.createGain(), f = AC.createBiquadFilter(); o.type = "sawtooth"; o.frequency.value = 60; f.type = "lowpass"; f.frequency.value = 320; g.gain.value = 0; o.connect(f).connect(g).connect(MASTER); o.start(); SFX._fh = g; }
     SFX._fh.gain.setTargetAtTime(Math.min(0.07, level * 0.07), AC.currentTime, 0.15);
   },
+  // Riding a line (sprint "vocab"): a rail = a metal scrape with a low rumble; a zipline = a trolley whine that climbs with speed.
+  // One running voice, faded by level (0 = off), like fieldHum.
+  ride(kind, speed) {
+    if (!AC) return;
+    if (!SFX._ride) {
+      const src = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), o = AC.createOscillator(), og = AC.createGain();
+      src.buffer = noiseBuf(); src.loop = true; f.type = "bandpass"; f.Q.value = 3; g.gain.value = 0;
+      o.type = "sawtooth"; o.frequency.value = 70; og.gain.value = 0;
+      src.connect(f).connect(g).connect(MASTER); o.connect(og).connect(MASTER); src.start(); o.start();
+      SFX._ride = { f, g, o, og };
+    }
+    const R = SFX._ride, t = AC.currentTime, on = kind ? Math.min(1, 0.4 + speed / 20) : 0;
+    R.f.frequency.setTargetAtTime(kind === "zip" ? 1800 + speed * 120 : 2600 + speed * 40, t, 0.05);
+    R.o.frequency.setTargetAtTime(kind === "zip" ? 300 + speed * 18 : 55 + speed * 2, t, 0.05);
+    R.g.gain.setTargetAtTime(on * (kind === "zip" ? 0.05 : 0.11), t, 0.04);
+    R.og.gain.setTargetAtTime(on * (kind === "zip" ? 0.012 : 0.03), t, 0.04);
+  },
+  glass() { for (let i = 0; i < 7; i++) tone(2600 + Math.random() * 3800, 0.25 + Math.random() * 0.3, 0.05, "sine", i * 0.025, 0.2); noise(0.5, 0.6, 5200, "highpass"); thunk(0, 0.5); },   // a pane giving way
+  glint() { tone(3400, 0.5, 0.05, "sine", 0, 0.3); tone(5100, 0.35, 0.03, "sine", 0.05, 0.3); },                   // a scope catching the light, far off
+  rusher() { tone(520, 0.12, 0.08, "square", 0, 1.6); tone(780, 0.1, 0.06, "square", 0.1, 1.4); },                  // a little bot waking up
+  railOn() { tone(1900, 0.25, 0.12, "triangle", 0, 0.6); tone(2850, 0.18, 0.06, "sine", 0, 0.5); noise(0.1, 0.4, 3000, "bandpass"); },   // a clang onto the pipe
+  zipOn() { tone(880, 0.16, 0.08, "square", 0, 0.4); noise(0.12, 0.3, 2400, "bandpass"); },
+  pad() { noise(0.6, 0.5, 700, "lowpass"); tone(140, 0.4, 0.2, "sawtooth", 0, 0.4); zip(200, 900, 0.35); },                              // the fan's gust
   checkpoint() { tone(1320, 0.12, 0.08, "sine"); tone(1760, 0.18, 0.07, "sine", 0.07); },
   lock() { tone(2600, 0.07, 0.16, "square"); tone(2600, 0.07, 0.16, "square", 0.11); tone(3100, 0.12, 0.14, "square", 0.22); },   // locked: move NOW
   shotDown() { noise(0.35, 0.6, 2400, "bandpass"); tone(90, 0.5, 0.4, "sawtooth", 0, 0.4); tone(1400, 0.3, 0.15, "square", 0.02, 0.3); },
@@ -399,6 +422,10 @@ const SFX = {
   swordClash() { bladeRing([820, 1270, 1960, 3100], 0.6, 0.12, 0); swoosh(0.12, 0.35, 2600, 900); thunk(0, 0.7); },
   swordFlurry() { for (let k = 0; k < 6; k++) { swoosh(0.14, 0.3, 1200 + k * 300, 5200, k * 0.07); } bladeRing([1900, 2870, 4300, 6100], 1.6, 0.09, 0.45); thunk(0.42, 0.9); },
   dronePopUp() { tone(180, 0.35, 0.12, "sawtooth", 0, 3.2); noise(0.25, 0.25, 1800, "bandpass"); tone(1600, 0.08, 0.1, "square", 0.18); },   // up over the wall
+  hornet() { for (let i = 0; i < 3; i++) tone(620 + i * 40, 0.9, 0.06, "sawtooth", i * 0.03, 1.9); noise(0.8, 0.18, 3800, "bandpass"); },   // an angry, rising whine: you know it's a hornet
+  knocked() { thunk(0, 0.9); noise(0.3, 0.5, 600, "lowpass"); tone(70, 0.4, 0.3, "sine", 0, -0.5); },                    // the knock off a pipe / wall
+  spiderUp() { for (let i = 0; i < 4; i++) tone(240 + i * 30, 0.08, 0.12, "square", i * 0.09, -0.3); },                 // legs clattering up the wall
+  shieldUp() { tone(160, 0.5, 0.12, "sawtooth", 0, 2.4); tone(900, 0.3, 0.05, "sine", 0.1, 0.8); },                       // the field humming back on
   droneBy() { tone(260, 0.7, 0.07, "sawtooth", 0, 0.55); noise(0.6, 0.12, 900, "bandpass"); },   // a drone passing close: once, not a hum
   bolt() { noise(0.12, 0.35, 2600, "bandpass"); tone(1500, 0.16, 0.12, "square", 0, 0.35); },
   mechWake() { tone(55, 1.4, 0.4, "sawtooth", 0, 1.25); tone(82, 1.2, 0.25, "square", 0.1, 0.9); noise(0.9, 0.2, 300, "lowpass"); },

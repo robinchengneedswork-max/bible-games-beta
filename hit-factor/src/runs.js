@@ -13,7 +13,8 @@ const GHOST_HZ = 20, MAX_GHOSTS = 12, GS = 6;   // GS: numbers per sample
 const GHOST_POSE = { run: 0, slide: 1, crouch: 2, wallL: 3, wallR: 4, air: 5, ladder: 6, mantle: 7, naruto: 8 };
 // The pose of a player body right now (physics.js fields).
 function poseOf(pl) {
-  if (pl.ladder || pl.climb) return GHOST_POSE.ladder;
+  if (pl.ladder || pl.climb || (pl.line && pl.line.L.kind === "zip")) return GHOST_POSE.ladder;   // hanging off a zipline: arms up
+  if (pl.line) return GHOST_POSE.slide;                                                                // grinding a rail
   if (pl.mantle) return GHOST_POSE.mantle;
   if (pl.wall) return pl.wall.n.x * Math.cos(pl.yaw) - pl.wall.n.z * Math.sin(pl.yaw) > 0 ? GHOST_POSE.wallL : GHOST_POSE.wallR;   // the wall's normal points to your right: the wall is on your left
   if (pl.sliding) return GHOST_POSE.slide;
@@ -54,6 +55,7 @@ function stageFor(kind, date, freeSeed, door = 1) {
     const n = Math.max(1, Math.min(COL_N, door | 0 || 1)), A = colCourse(n);
     return { kind, key: colKey(n), door: n, seed: A.seed, course: A, label: "Colossians " + n + ": " + (typeof COL_TITLES !== "undefined" && COL_TITLES[n - 1] || "passage " + n), rules: COL_RULES, locked: n > COL_OPEN };
   }
+  if (kind === "dev") return { kind, key: null, seed: DEV_COURSE.seed, course: DEV_COURSE, label: "Dev tour", rules: DEV_RULES, locked: false };   // local only (devtour.js)
   if (kind === "tutorial") return { kind, key: null, seed: TUT_COURSE.seed, course: TUT_COURSE, label: "Tutorial", rules: TUT_RULES, locked: false };
   if (kind === "daily") {
     const k = dayKey(date);
@@ -103,7 +105,7 @@ function ghostAt(s, t) {
 // ---------------------------------------------------------------- bests (storage: getItem / setItem)
 // v2 (2026-12-03): the course generator changed (chains, ladders) and ghosts gained a pose, so older
 // bests and ghosts are for courses that no longer exist: new keys, a fresh start.
-const BEST_KEY = "hitfactor.bests3", GHOST_KEY = "hitfactor.ghosts3";
+const BEST_KEY = "hitfactor.bests4", GHOST_KEY = "hitfactor.ghosts4";   // (4: 2026-12-10, generated courses changed - variety, ladders)
 function readJson(storage, k, d) { try { return JSON.parse(storage.getItem(k) || "null") || d; } catch (e) { return d; } }
 function bestFor(storage, key) { return readJson(storage, BEST_KEY, {})[key] || null; }
 function ghostFor(storage, key) { const g = readJson(storage, GHOST_KEY, {})[key]; return g ? g.s : null; }
